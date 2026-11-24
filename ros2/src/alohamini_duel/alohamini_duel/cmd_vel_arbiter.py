@@ -66,8 +66,14 @@ class VelocityArbiter:
         end = (x + (vx * c - vy * s) * self.lookahead, y + (vx * s + vy * c) * self.lookahead)
         # 用转弯偏差上界扩张整条线段，避免只检查预测终点。
         arc_margin = min(speed, self.max_speed) * abs(wz) * self.lookahead**2 / 2
-        if not self.arena.path_clear(start, end, self.base_radius + arc_margin):
-            return STOP
+        wall_margin = self.base_radius + arc_margin
+        if not self.arena.path_clear(start, end, wall_margin):
+            # 若起点因人工摆位略贴边，仅允许明确远离围栏、向场内移动的脱困速度，严禁继续贴墙。
+            ls, le = self.arena.local(start), self.arena.local(end)
+            d_start = min(ls[0], self.arena.size[0] - ls[0], ls[1], self.arena.size[1] - ls[1])
+            d_end = min(le[0], self.arena.size[0] - le[0], le[1], self.arena.size[1] - le[1])
+            if not (self.arena.contains(end) and d_end > d_start + 1e-4 and d_start >= 0.35):
+                return STOP
         # 确认对应本机发送时间，覆盖通信和收包排队。定位采样本身还有 TF 陈旧度。
         peer_travel = self.max_speed * (now - peer.confirmed_send_at + MAX_POSE_AGE + self.lookahead)
         separation = 2 * self.base_radius + peer_travel + arc_margin

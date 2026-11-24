@@ -467,6 +467,22 @@ class RobotCommands:
         key, value = self.mapper.urdf_to_host(joint, position, metadata)
         return {key: value}
 
+    def _clamped_start_position(self, joint, position, snapshot):
+        """Allow up to 0.05 rad torque-off gravity sag on measured start pose only."""
+        try:
+            self._convert(joint, position, snapshot)
+            return position
+        except ValueError:
+            if joint == "vertical_move" or joint not in self.mapper.encoders:
+                raise
+            encoder = self.mapper.encoders[joint]
+            lo, hi = encoder.position_min_rad, encoder.position_max_rad
+            if lo is None or hi is None or not (lo - 0.05 <= position <= hi + 0.05):
+                raise
+            clamped = min(hi, max(lo, position))
+            self._convert(joint, clamped, snapshot)
+            return clamped
+
     def validate_goal(self, name, names, samples):
         with self._lock:
             if not self._enabled or self._snapshot is None:
@@ -480,7 +496,7 @@ class RobotCommands:
                 for joint, position in point.positions.items():
                     self._convert(joint, position, self._snapshot)
             for joint in resource.joints:
-                self._convert(joint, self.positions[joint], self._snapshot)
+                self._clamped_start_position(joint, self.positions[joint], self._snapshot)
             return self._input_epoch
 
     def start_goal(self, name, names, samples, epoch, *, path=None, goal=None, grace=None):
@@ -492,7 +508,11 @@ class RobotCommands:
             if name == "lift":
                 self._lift_jog = None
                 self._lift_stop_requested = self._lift_holding = False
-            goal_id = resource.activate(names, samples, self.positions, time.monotonic())
+            start_positions = {
+                joint: self._clamped_start_position(joint, self.positions[joint], self._snapshot)
+                for joint in resource.joints
+            }
+            goal_id = resource.activate(names, samples, start_positions, time.monotonic())
             resource.path_limits = path or dict.fromkeys(resource.joints, resource.tracking_error)
             resource.goal_limits = goal or dict.fromkeys(resource.joints, resource.goal_tolerance)
             resource.goal_time_tolerance = self.goal_time_tolerance if grace is None else grace

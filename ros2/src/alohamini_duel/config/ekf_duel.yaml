@@ -1,0 +1,16 @@
+# 双车博弈专用 EKF 参数：启用全向底盘轮速三轴融合 (vx, vy, vyaw)，
+# 关闭未校准的原始 IMU，避免无旋转输入导致 AMCL 朝向漂移与跨机时钟超前告警。
+ekf_filter_node:
+  ros__parameters:
+    twist0: /wheel/twist
+    twist0_config: [false, false, false,
+                    false, false, false,
+                    true,  true,  false,
+                    false, false, true,
+                    false, false, false]
+    imu0: /imu/data_disabled
+    imu0_config: [false, false, false,
+                  false, false, false,
+                  false, false, false,
+                  false, false, false,
+                  false, false, false]
