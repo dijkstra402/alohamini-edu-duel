@@ -3,12 +3,15 @@
 import fcntl
 import json
 import math
+import os
+import re
 import shutil
 import signal
 import subprocess
 import tempfile
 import time
 from contextlib import ExitStack
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -27,6 +30,273 @@ def duel_package_lookup():
     if not shutil.which("ros2"):
         pytest.skip("需要 ROS 2 命令行入口")
     return get_package_prefix
+
+
+@pytest.mark.parametrize("distributed", [False, True])
+def test_autonomous_rounds_without_referee(tmp_path, duel_package_lookup, distributed):
+    report_path = tmp_path / "report.json"
+    command = [
+        "ros2", "launch", "alohamini_duel", "duel_sim.launch.py",
+        "domain_a:=77", "domain_b:=78", "port_a:=5777", "port_b:=5778",
+        "autonomous_rounds:=4", f"autonomous_report:={report_path}",
+        f"distributed_autonomy:={str(distributed).lower()}",
+        *(["lidar_from_map:=true"] if distributed else []),
+    ]
+    result = subprocess.run(command, text=True, capture_output=True, timeout=100)
+    assert result.returncode == 0 and report_path.exists(), result.stdout + result.stderr
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["通过"], (report, result.stdout, result.stderr)
+    assert report["双车停稳并禁用"]
+    assert report["最小中心距_m"] > 0.90
+    assert report["配对真值帧数"] > 50
+    assert all(
+        counters["墙箱回退"] == counters["双车回退"] == 0
+        for counters in report["碰撞回退"].values()
+    )
+    assert "duel_referee" not in result.stdout + result.stderr
+    rounds = report["完成回合"]
+    assert [item["回合"] for item in rounds] == [1, 2, 3, 4]
+    assert [item["道具交互"] for item in rounds] == ["格挡", "落空", "主动让开", "落空"]
+    for item in rounds:
+        assert min(item["位移_m"].values()) > 0.05
+        assert max(item["到位与目标偏差_m"].values()) < 0.10
+        if distributed:
+            assert max(item["到位与目标偏差_m"].values()) < 0.035
+            assert max(item["退回与起点偏差_m"].values()) < 0.035
+            assert item["已确认本轮回位停稳"] == ["sword_a", "shield_b"]
+    if distributed:
+        assert report["模式"] == "B侧协调、分车执行仿真"
+        players = re.findall(r"\[duel_sim_player-\d+\]: process started with pid \[(\d+)\]", result.stdout)
+        assert len(set(players)) == 2
+        assert report["名义外廓最小墙边余量_m"] >= 0.05
+    events = report["阶段记录"]
+    phases = ["走位", "停稳公开选择", "虚拟道具交互", "拉开", "完成"]
+    assert [(item["回合"], item["阶段"]) for item in events if item["阶段"] in phases] == [
+        (number, phase) for number in range(1, 5) for phase in phases
+    ]
+    assert [
+        (item["结果"], item["虚拟接触"])
+        for item in events if item["阶段"] == "虚拟道具交互"
+    ] == [("格挡", True), ("落空", False), ("主动让开", False), ("落空", False)]
+    assert all(item["双车已禁用"] is True for item in events if item["阶段"] == "虚拟道具交互")
+    assert all(item["虚拟接触"] is False for item in events if item["阶段"] == "拉开")
+    assert [item["选择"] for item in events if "选择" in item] == [
+        {"sword_a": "左", "shield_b": "左"},
+        {"sword_a": "右", "shield_b": "左"},
+        {"sword_a": "右", "shield_b": "让开"},
+        {"sword_a": "左", "shield_b": "右"},
+    ]
+
+
+def test_hybrid_preflight_only_with_alternate_loopback(tmp_path, duel_package_lookup):
+    report_path = tmp_path / "report.json"
+    process = subprocess.run(
+        ["ros2", "launch", "alohamini_duel", "duel_sim.launch.py",
+         "domain_a:=77", "domain_b:=78", "port_a:=5777", "port_b:=5778",
+         f"hybrid_report:={report_path}", "hybrid_preflight_only:=true", "hybrid_loopback_ip:=127.0.0.2"],
+        capture_output=True, text=True, timeout=65,
+    )
+    assert process.returncode == 0 and report_path.is_file(), process.stdout + process.stderr
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["通过"], (report, process.stdout[-6000:], process.stderr)
+    assert report["仅静态预检"] and report["虚拟A回环地址"] == "127.0.0.2"
+    assert report["B车静态预检"]["检查"]["双向心跳"]
+    assert report["B车静态预检"]["检查"]["仲裁未使能"]
+    assert report["B车前向路线净空"] and report["B车停稳并禁用"]
+    assert report["阶段记录"] == report["完成回合"] == []
+
+
+def test_hybrid_simulation_completes_rounds_and_stops_on_disconnect(tmp_path, duel_package_lookup):
+    report_path = tmp_path / "report.json"
+    process = subprocess.run(
+        ["ros2", "launch", "alohamini_duel", "duel_sim.launch.py",
+         "domain_a:=77", "domain_b:=78", "port_a:=5777", "port_b:=5778",
+         f"hybrid_report:={report_path}", "hybrid_inject_disconnect:=true"],
+        capture_output=True, text=True, timeout=85,
+    )
+    assert process.returncode == 0 and report_path.is_file(), process.stdout + process.stderr
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["通过"], (report, process.stdout[-6000:], process.stderr)
+    assert "duel_sword_a" not in process.stdout
+    assert "duel_referee" not in process.stdout
+    assert all(report["B车静态预检"]["检查"].values())
+    assert report["B车停稳并禁用"]
+    rounds = report["完成回合"]
+    assert [(item["回合"], item["结果"]) for item in rounds] == [
+        (1, "格挡"), (2, "落空"), (3, "主动让开"), (4, "落空"),
+    ]
+    assert rounds[2]["B车运动"] is None
+    assert all(
+        0 < item["B车运动"]["零速到首帧静止_s"] <= 0.50
+        for item in (rounds[0], rounds[1], rounds[3])
+    )
+    assert [(item["回合"], item["阶段"]) for item in report["阶段记录"]] == [
+        (number, phase) for number in range(1, 5) for phase in ("走位", "虚拟道具交互", "完成")
+    ]
+    fault = report["隔离仿真断联"]
+    assert fault["双车"]["shield_b"]["故障前轮速显示运动"]
+    assert fault["记录完整"] and fault["安全出口已归零"] and fault["仲裁已撤权"]
+    assert fault["可用于0.5秒验收"] and fault["0.5秒内停稳"]
+    assert 0 < fault["最迟轮速停稳_s"] <= 0.50
+
+
+@pytest.mark.parametrize("process_name", ["duel_sim_conductor", "duel_sim_player"])
+def test_distributed_players_stop_when_round_process_stalls(
+    tmp_path, duel_package_lookup, monkeypatch, process_name,
+):
+    from alohamini_duel.acceptance import stop_process
+    from alohamini_duel.arena import ROBOT_IDS
+    from alohamini_duel.fault_event import STOP_DEADLINE_S
+    from alohamini_duel.peer_sync import LINK_STOP_TIMEOUT
+    from alohamini_duel.ros_domains import attach_domain
+    from alohamini_duel.sim_evidence import GroundStop
+    from alohamini_duel.status import wheel_is_stationary
+    from ament_index_python.packages import get_package_share_directory
+    from geometry_msgs.msg import TwistWithCovarianceStamped
+    from rclpy.node import Node
+
+    config = Path(get_package_share_directory("alohamini_duel")) / "config/cyclonedds_sim.xml"
+    monkeypatch.setenv("CYCLONEDDS_URI", config.read_text(encoding="utf-8"))
+    monkeypatch.setenv("ROS_LOCALHOST_ONLY", "1")
+    report_path, log_path = tmp_path / "report.json", tmp_path / "duel_sim.log"
+    command = [
+        "ros2", "launch", "alohamini_duel", "duel_sim.launch.py",
+        "domain_a:=77", "domain_b:=78", "port_a:=5777", "port_b:=5778",
+        "autonomous_rounds:=1", f"autonomous_report:={report_path}",
+        "distributed_autonomy:=true", "lidar_from_map:=true",
+    ]
+    moving = {}
+    stops = {}
+
+    def observe(robot, message):
+        speed_stopped = wheel_is_stationary(message.twist.twist)
+        now = time.monotonic_ns()
+        moving[robot] = 0 if speed_stopped else now
+        if robot in stops:
+            stamp = message.header.stamp.sec * 10**9 + message.header.stamp.nanosec
+            stops[robot].observe(stamp, now, speed_stopped)
+
+    with log_path.open("w", encoding="utf-8") as log, ExitStack() as resources:
+        launch = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        resources.callback(stop_process, launch)
+        observers = [attach_domain(
+            resources, domain, lambda ctx: Node("duel_test_wheel_observer", context=ctx),
+        ) for domain in (77, 78)]
+        for robot, (node, _) in zip(ROBOT_IDS, observers, strict=True):
+            node.create_subscription(
+                TwistWithCovarianceStamped, "/wheel/twist",
+                partial(observe, robot), 1,
+            )
+
+        def spin():
+            for _, executor in observers:
+                executor.spin_once(timeout_sec=0.005)
+
+        until = time.monotonic() + 40.0
+        while launch.poll() is None and time.monotonic() < until:
+            spin()
+            now = time.monotonic_ns()
+            if all(0 < now - moving.get(robot, 0) < 100_000_000 for robot in ROBOT_IDS):
+                break
+        else:
+            pytest.fail(log_path.read_text(encoding="utf-8"))
+        launch_log = log_path.read_text(encoding="utf-8")
+        match = re.search(rf"\[{process_name}-\d+\]: process started with pid \[(\d+)\]", launch_log)
+        assert match, launch_log
+        process_pid = int(match[1])
+        os.kill(process_pid, signal.SIGSTOP)
+        try:
+            injected = time.monotonic_ns()
+            stops.update((robot, GroundStop(injected)) for robot in ROBOT_IDS)
+            until = time.monotonic() + 1.0
+            while time.monotonic() < until and not all(x.confirmed_s is not None for x in stops.values()):
+                spin()
+            timings = {robot: sample.stopped_s for robot, sample in stops.items()}
+            (tmp_path / "回合进程停顿停车时间.json").write_text(
+                json.dumps(timings, ensure_ascii=False), encoding="utf-8",
+            )
+            assert all(t is not None and 0 < t <= STOP_DEADLINE_S for t in timings.values()), timings
+            assert time.monotonic_ns() - injected >= int(LINK_STOP_TIMEOUT * 1e9)
+        finally:
+            os.kill(process_pid, signal.SIGCONT)
+        assert launch.wait(timeout=50) == 0
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["通过"] and report["双车停稳并禁用"], report
+    phases = [x["阶段"] for x in report["阶段记录"]]
+    assert phases.count("保护暂停") == phases.count("保护恢复") >= 1
+    assert phases.count("虚拟道具交互") == phases.count("完成") == 1
+
+
+@pytest.mark.parametrize(("interrupted_phase", "index", "distributed"), [
+    ("走位", 1, False), ("虚拟道具交互", None, False), ("走位", 1, True),
+])
+def test_autonomous_round_resumes_after_heartbeat_process_pause(
+    tmp_path, duel_package_lookup, interrupted_phase, index, distributed,
+):
+    from alohamini_duel.acceptance import stop_process
+    from alohamini_duel.peer_sync import LINK_STOP_TIMEOUT
+
+    report_path = tmp_path / "report.json"
+    log_path = tmp_path / "duel_sim.log"
+    command = [
+        "ros2", "launch", "alohamini_duel", "duel_sim.launch.py",
+        "domain_a:=77", "domain_b:=78", "port_a:=5777", "port_b:=5778",
+        "autonomous_rounds:=1", f"autonomous_report:={report_path}",
+        f"distributed_autonomy:={str(distributed).lower()}",
+        *(["lidar_from_map:=true"] if distributed else []),
+    ]
+    with log_path.open("w", encoding="utf-8") as log, ExitStack() as resources:
+        launch = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        resources.callback(stop_process, launch)
+        deadline = time.monotonic() + 40
+        while launch.poll() is None and time.monotonic() < deadline:
+            output = log_path.read_text(encoding="utf-8")
+            if f'"阶段": "{interrupted_phase}"' in output:
+                break
+            time.sleep(0.03)
+        else:
+            pytest.fail(log_path.read_text(encoding="utf-8"))
+        pids = [
+            int(pid) for pid in re.findall(r"\[duel_base-\d+\]: process started with pid \[(\d+)\]", output)
+        ]
+        assert len(pids) == 2
+        paused = []
+        try:
+            for pid in pids:
+                os.kill(pid, signal.SIGSTOP)
+                paused.append(pid)
+            time.sleep(2 * LINK_STOP_TIMEOUT)
+        finally:
+            for pid in paused:
+                os.kill(pid, signal.SIGCONT)
+        assert launch.wait(timeout=50) == 0
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["通过"], report
+    assert report["双车停稳并禁用"]
+    assert len(report["完成回合"]) == 1
+    assert report["完成回合"][0]["道具交互"] == "格挡"
+    assert "双向心跳失效，输出零速" in log_path.read_text(encoding="utf-8")
+    expected = ["走位", "停稳公开选择", "虚拟道具交互", "拉开", "完成"]
+    events = [
+        event for event in report["阶段记录"]
+        if event.get("中断阶段", interrupted_phase) == interrupted_phase
+    ]
+    phases = [event["阶段"] for event in events]
+    pair_count = phases.count("保护暂停")
+    if index is None:
+        assert phases == expected
+        assert events[2]["双车已禁用"] is True
+        return
+    assert pair_count >= 1
+    assert phases == expected[:index] + ["保护暂停", "保护恢复"] * pair_count + expected[index:]
+    assert any(
+        "双向心跳" in event["原因"] for event in events if event["阶段"] == "保护暂停"
+    )
+    assert all(
+        event["重新使能前已停稳并禁用"] is True for event in events if event["阶段"] == "保护恢复"
+    )
 
 
 @pytest.mark.parametrize("use_nav2", [False, True])
@@ -307,3 +577,58 @@ def test_single_domain_shutdown_preserves_inflight_ros_publication(signum):
     spin_until_shutdown(create_node, [])
     assert published == [True]
     assert not rclpy.ok()
+
+
+def test_dual_hw_rounds_simulation_completes_four_rounds(tmp_path, duel_package_lookup):
+    from ament_index_python.packages import get_package_share_directory
+
+    share = Path(get_package_share_directory("alohamini_duel")) / "config"
+    report_path = tmp_path / "dual_hw_sim_report.json"
+    sim_log = tmp_path / "sim.log"
+    sim_env = {k: v for k, v in os.environ.items() if k not in ("CYCLONEDDS_URI", "ROS_LOCALHOST_ONLY")}
+    sim_env["ROS_LOCALHOST_ONLY"] = "1"
+    sim_env["CYCLONEDDS_URI"] = (share / "cyclonedds_sim.xml").read_text(encoding="utf-8")
+    with sim_log.open("w", encoding="utf-8") as log_file:
+        sim = subprocess.Popen(
+            [
+                "ros2", "launch", "alohamini_duel", "duel_sim.launch.py",
+                "domain_a:=77", "domain_b:=78", "port_a:=5777", "port_b:=5778",
+            ],
+            stdout=log_file, stderr=subprocess.STDOUT, env=sim_env,
+        )
+        try:
+            runner = subprocess.run(
+                [
+                    "ros2", "run", "alohamini_duel", "duel_hw_rounds",
+                    "--simulation",
+                    "--arena", str(share / "arena_example.yaml"),
+                    "--map", str(share / "duel_arena_map.yaml"),
+                    "--domains", "77", "78",
+                    "--rounds", "4",
+                    "--report", str(report_path),
+                ],
+                capture_output=True, text=True, timeout=75, env=sim_env,
+            )
+        finally:
+            sim.send_signal(signal.SIGINT)
+            try:
+                sim.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                sim.kill()
+                sim.wait(timeout=5)
+    assert runner.returncode == 0 and report_path.is_file(), (
+        runner.stdout + runner.stderr + "\n---SIM LOG---\n" + sim_log.read_text(encoding="utf-8")[-4000:]
+    )
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["通过"], report
+    assert report["双车停稳并禁用"] is True
+    assert report["最小中心距_m"] >= 0.95
+    rounds = report["完成回合"]
+    assert [r["回合"] for r in rounds] == [1, 2, 3, 4]
+    assert [r["结果"] for r in rounds] == ["格挡", "落空", "主动让开", "落空"]
+    assert rounds[2]["双车运动"]["shield_b"] is None
+    assert rounds[2]["双车运动"]["sword_a"] is not None
+    for idx in (0, 1, 3):
+        for rid in ("sword_a", "shield_b"):
+            assert rounds[idx]["双车运动"][rid]["定位位移_m"] > 0.01
+            assert rounds[idx]["双车运动"][rid]["零速到首帧静止_s"] <= 0.50

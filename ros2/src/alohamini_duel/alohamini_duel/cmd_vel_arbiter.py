@@ -16,8 +16,22 @@ STOP = BodyVelocity()
 
 
 class VelocityArbiter:
-    def __init__(self, arena: Arena):
+    def __init__(
+        self,
+        arena: Arena,
+        *,
+        max_speed: float = MAX_SPEED,
+        max_yaw_speed: float = MAX_YAW_SPEED,
+        base_radius: float = BASE_RADIUS,
+        lookahead: float = LOOKAHEAD,
+    ):
+        if max_speed <= 0 or max_yaw_speed <= 0 or base_radius <= 0 or lookahead <= 0:
+            raise ValueError("仲裁速度、半径与前瞻时间必须为正数")
         self.arena = arena
+        self.max_speed = float(max_speed)
+        self.max_yaw_speed = float(max_yaw_speed)
+        self.base_radius = float(base_radius)
+        self.lookahead = float(lookahead)
         self.enabled = False
         self.commands: dict[str, tuple[BodyVelocity, float]] = {}
 
@@ -43,20 +57,20 @@ class VelocityArbiter:
     ) -> BodyVelocity:
         vx, vy, wz = velocity.x_m_s, velocity.y_m_s, velocity.yaw_rad_s
         speed = math.hypot(vx, vy)
-        if speed > MAX_SPEED:
-            vx, vy = vx * (MAX_SPEED / speed), vy * (MAX_SPEED / speed)
-        wz = min(MAX_YAW_SPEED, max(-MAX_YAW_SPEED, wz))
+        if speed > self.max_speed:
+            vx, vy = vx * (self.max_speed / speed), vy * (self.max_speed / speed)
+        wz = min(self.max_yaw_speed, max(-self.max_yaw_speed, wz))
         x, y, yaw = pose
         c, s = math.cos(yaw), math.sin(yaw)
         start = (x, y)
-        end = (x + (vx * c - vy * s) * LOOKAHEAD, y + (vx * s + vy * c) * LOOKAHEAD)
+        end = (x + (vx * c - vy * s) * self.lookahead, y + (vx * s + vy * c) * self.lookahead)
         # 用转弯偏差上界扩张整条线段，避免只检查预测终点。
-        arc_margin = min(speed, MAX_SPEED) * abs(wz) * LOOKAHEAD**2 / 2
-        if not self.arena.path_clear(start, end, BASE_RADIUS + arc_margin):
+        arc_margin = min(speed, self.max_speed) * abs(wz) * self.lookahead**2 / 2
+        if not self.arena.path_clear(start, end, self.base_radius + arc_margin):
             return STOP
         # 确认对应本机发送时间，覆盖通信和收包排队。定位采样本身还有 TF 陈旧度。
-        peer_travel = MAX_SPEED * (now - peer.confirmed_send_at + MAX_POSE_AGE + LOOKAHEAD)
-        separation = 2 * BASE_RADIUS + peer_travel + arc_margin
+        peer_travel = self.max_speed * (now - peer.confirmed_send_at + MAX_POSE_AGE + self.lookahead)
+        separation = 2 * self.base_radius + peer_travel + arc_margin
         if segment_distance(start, end, peer.pose[:2]) <= separation:
             return STOP
         return BodyVelocity(vx, vy, wz)

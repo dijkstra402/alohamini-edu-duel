@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import yaml
 from alohamini_navigation.launching import configured_file, include, model_config, navigation_nodes
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
@@ -9,8 +10,8 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.descriptions import ParameterFile
 
-from .arena import ROBOT_IDS, Arena
-from .cmd_vel_arbiter import COMMAND_TIMEOUT
+from .arena import BASE_RADIUS, ROBOT_IDS, Arena
+from .cmd_vel_arbiter import COMMAND_TIMEOUT, LOOKAHEAD, MAX_SPEED, MAX_YAW_SPEED
 
 
 def _nodes(context, *, simulation):
@@ -28,10 +29,20 @@ def _nodes(context, *, simulation):
         raise ValueError("map 必须指向双车共用的地图 YAML 文件")
     arena = Arena.load(arena_path, map_path)
     x, y, yaw = arena.starts[robot_id]
-    params, cleanup = configured_file(model_config("alohamini2edu", "nav2"), "nav2")
+    nav2_params = value("nav2_params") if not simulation else ""
+    params, cleanup = configured_file(nav2_params or model_config("alohamini2edu", "nav2"), "nav2")
     configured = ParameterFile(params, allow_substs=True)
     sim_time = {"use_sim_time": simulation}
     nav_enabled = value("use_nav2").lower() == "true"
+    amcl_sensor_parameters = {}
+    if simulation and value("lidar_from_map").lower() == "true":
+        # 占用格生成的回波误差来自栅格化，按地图分辨率设定匹配尺度。
+        amcl_sensor_parameters["sigma_hit"] = float(yaml.safe_load(map_path.read_bytes())["resolution"])
+    runtime_extra = {}
+    if value("collision_params"):
+        runtime_extra["collision_params"] = value("collision_params")
+    if value("ekf_params"):
+        runtime_extra["ekf_params"] = value("ekf_params")
     return [
         cleanup,
         include(
@@ -45,6 +56,7 @@ def _nodes(context, *, simulation):
             runtime_mode="simulation" if simulation else "hardware",
             command_timeout_sec="" if simulation else str(COMMAND_TIMEOUT),
             use_sim_time=str(simulation).lower(),
+            **runtime_extra,
         ),
         Node(
             package="nav2_map_server",
@@ -66,6 +78,7 @@ def _nodes(context, *, simulation):
                     "initial_pose.x": float(x),
                     "initial_pose.y": float(y),
                     "initial_pose.yaw": float(yaw),
+                    **amcl_sensor_parameters,
                 },
             ],
         ),
@@ -93,6 +106,10 @@ def _nodes(context, *, simulation):
                             "bind_port": int(value("bind_port")),
                             "peer_ip": value("peer_ip"),
                             "peer_port": int(value("peer_port")),
+                            "max_speed": float(value("max_speed")),
+                            "max_yaw_speed": float(value("max_yaw_speed")),
+                            "base_radius": float(value("base_radius")),
+                            "lookahead": float(value("lookahead")),
                         }
                     ],
                     output="screen",
@@ -145,7 +162,24 @@ def vehicle_launch(*, simulation):
             DeclareLaunchArgument("use_nav2", default_value="false"),
             DeclareLaunchArgument("radar_diagnostics", default_value="false"),
             DeclareLaunchArgument("use_rviz", default_value="false"),
-            *([DeclareLaunchArgument("start_base", default_value="true")] if simulation else []),
+            DeclareLaunchArgument("collision_params", default_value=""),
+            DeclareLaunchArgument("ekf_params", default_value=""),
+            DeclareLaunchArgument("max_speed", default_value=str(MAX_SPEED)),
+            DeclareLaunchArgument("max_yaw_speed", default_value=str(MAX_YAW_SPEED)),
+            DeclareLaunchArgument("base_radius", default_value=str(BASE_RADIUS)),
+            DeclareLaunchArgument("lookahead", default_value=str(LOOKAHEAD)),
+            *(
+                [
+                    DeclareLaunchArgument("start_base", default_value="true"),
+                    DeclareLaunchArgument("lidar_from_map", default_value="false"),
+                ]
+                if simulation
+                else [
+                    DeclareLaunchArgument(
+                        "nav2_params", default_value="", description="本车的完整 Nav2 参数文件",
+                    )
+                ]
+            ),
             OpaqueFunction(function=_nodes, kwargs={"simulation": simulation}),
         ]
     )

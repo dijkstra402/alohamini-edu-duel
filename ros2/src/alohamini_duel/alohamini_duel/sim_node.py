@@ -2,6 +2,7 @@
 
 import time
 from contextlib import ExitStack
+from pathlib import Path
 
 from alohamini_nav_sim.node import STEP_PERIOD, Simulator
 from rclpy.executors import ExternalShutdownException
@@ -13,9 +14,11 @@ from .shared_sim_world import SharedDuelWorld
 
 
 def main(args=None):
-    arguments = parse_dual_domain_args(dual_domain_parser(__doc__, (45, 46)), args)
+    parser = dual_domain_parser(__doc__, (45, 46))
+    parser.add_argument("--lidar-from-map", action="store_true", help="从定位地图生成静态雷达回波")
+    arguments = parse_dual_domain_args(parser, args)
     arena = Arena.load(arguments.arena, arguments.map)
-    world = SharedDuelWorld(arena)
+    world = SharedDuelWorld(arena, lidar_map=Path(arguments.map) if arguments.lidar_from_map else None)
     with ExitStack() as resources:
         shutdown_requested = watch_shutdown(resources)
         domains = [

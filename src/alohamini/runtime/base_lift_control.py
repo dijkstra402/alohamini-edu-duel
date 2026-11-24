@@ -141,7 +141,7 @@ class BaseLiftController:
         self._session = session
 
     def clear_targets(self) -> None:
-        """Cancel motion, not a continuously observed height reference."""
+        """撤销运动目标，保留本轮已采集的轮速及持续观测的升降参考。"""
         if self.lift_homing:
             self._homing.phase = "failed"
             self._homing.velocity_raw = 0
@@ -153,7 +153,6 @@ class BaseLiftController:
         self._lift_settling = False
         self._lift_settle_after = None
         self._sent.clear()
-        self._measured_base = None
         self._fresh = False
         self._new_command = False
 

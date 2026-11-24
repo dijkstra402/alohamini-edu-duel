@@ -743,6 +743,20 @@ def start_command(channel, client):
     assert client.send_command.call_count == 1
 
 
+def test_host_idle_is_reported_after_watchdog_releases_stopped_lease(command_channel):
+    channel, client = command_channel
+    assert channel.diagnostics()["host_control_idle"]
+    start_command(channel, client)
+    channel.disable()
+    channel.step(client, command_reply(channel, sample=10.04))
+    channel.step(client, command_reply(channel, sample=10.06))
+    stopped = channel.diagnostics()
+    assert not stopped["stop_pending"] and not stopped["host_control_idle"]
+
+    channel.step(client, command_reply(channel, sample=10.08, control_epoch=1, watchdog_events=1))
+    assert channel.diagnostics()["host_control_idle"]
+
+
 def test_command_backpressure_keeps_control_enabled_and_releases_inflight(command_channel):
     channel, client = command_channel
     start_command(channel, client)

@@ -273,8 +273,11 @@ class RobotControlTests(unittest.TestCase):
         for _ in range(int(self.host.COMMAND_WATCHDOG_TIMEOUT_S / 0.02) + 1):
             self.now += 0.02
             result = self.host.cycle()
+            if result.status.watchdog_events:
+                break
         self.assertEqual(result.status.watchdog_events, 1)
         self.assertEqual(result.status.phase, HostPhase.READY)
+        self.assertEqual(self.control.base_lift.measured_base_velocity, BodyVelocity())
         self.assertFalse(self.control.arms.requested_targets)
         self.assertIsNone(self.control.base_lift.base_target)
         self.assertIsNone(self.control.base_lift.lift_target_height_m)

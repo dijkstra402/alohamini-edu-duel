@@ -70,6 +70,28 @@ def test_dynamic_lidar_returns_remain_independent_and_respect_occlusion(arena):
     assert front_range(SharedDuelWorld(behind_box)) == pytest.approx(0.6)
 
 
+def test_map_lidar_matches_humble_amcl_cell_centers_in_rotated_arena(tmp_path, arena):
+    arena = replace(
+        arena, origin=(2.0, 0.0, math.pi / 2),
+        starts={A: (0.0, 1.0, math.pi / 2), B: (0.0, 2.4, -math.pi / 2)},
+    )
+    map_file = tmp_path / "map.yaml"
+    map_file.write_text(
+        "image: map.pgm\nresolution: 0.5\norigin: [-2, 0, 0]\n"
+        "mode: trinary\nnegate: 0\noccupied_thresh: 0.65\n",
+        encoding="utf-8",
+    )
+    image = tmp_path / "map.pgm"
+    image.write_bytes(b"P5\n8 4\n255\n" + bytes([0] * 8 + [205] * 8 + [255] * 16))
+    assert front_range(SharedDuelWorld(arena)) == pytest.approx(1.1)
+    world = SharedDuelWorld(arena, lidar_map=map_file)
+    assert front_range(world) == pytest.approx(0.5)
+    ranges = world.vehicles[0].scan((0, 0, 0), (0, 0, 0), count=9)
+    assert ranges[5] == pytest.approx(0.25 * math.sqrt(2) + 0.25)
+    image.write_bytes(b"P5\n8 4\n255\n" + bytes([255] * 32))
+    assert front_range(SharedDuelWorld(arena, lidar_map=map_file)) == pytest.approx(1.1)
+
+
 def test_shared_step_rejects_simultaneous_overlap(arena):
     world = SharedDuelWorld(arena)
     for _ in range(8):

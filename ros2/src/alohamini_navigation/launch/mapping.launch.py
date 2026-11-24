@@ -33,7 +33,10 @@ def _nodes(context):
             package="alohamini_navigation",
             executable="scan_gate",
             name="slam_scan_gate",
-            parameters=[{"use_sim_time": params["use_sim_time"]}],
+            parameters=[{
+                "use_sim_time": params["use_sim_time"],
+                "stationary_only": value("stationary_scan") == "true",
+            }],
             output="screen",
         ),
         include(
@@ -75,6 +78,7 @@ def generate_launch_description():
         [
             DeclareLaunchArgument("pose_graph", default_value=""),
             DeclareLaunchArgument("slam_params", default_value=""),
+            DeclareLaunchArgument("stationary_scan", default_value="false", choices=["false", "true"]),
             # Expose child arguments to ros2 launch --show-args and CLI overrides.
             *[DeclareLaunchArgument(k, default_value=v) for k, v in runtime_defaults().items()],
             OpaqueFunction(function=_nodes),

@@ -39,6 +39,8 @@ def launch_command(args):
     command += [f"robot_model:={args.robot_model}", "use_rviz:=false"]
     if args.mode == "navigation":
         command.append(f"map:={args.map}")
+    if args.stationary_scan:
+        command.append("stationary_scan:=true")
     return command
 
 
@@ -69,12 +71,15 @@ def main(argv=None):
     parser.add_argument("--simulation", action="store_true")
     parser.add_argument("--no-camera", action="store_true")
     parser.add_argument("--no-rviz", action="store_true")
+    parser.add_argument("--stationary-scan", action="store_true", help="仅在停车后采集建图雷达帧")
     parser.add_argument("--record", help="New ROS recording name")
     args = parser.parse_args(argv)
     if not sys.stdin.isatty():
         parser.error("An interactive terminal is required")
     if args.mode == "navigation" and not args.map:
         parser.error("Navigation requires --map")
+    if args.stationary_scan and (args.simulation or args.mode != "mapping"):
+        parser.error("--stationary-scan 仅用于实机建图")
     import rclpy
     from action_msgs.srv import CancelGoal
     from geometry_msgs.msg import Twist

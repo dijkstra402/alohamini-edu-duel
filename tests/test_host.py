@@ -24,7 +24,7 @@ from alohamini.datasets.images import image_shape
 from alohamini.hardware.camera import CameraConfig, OpenCVCamera, _capture
 from alohamini.hardware.feetech_device import FeetechBusDevice
 from alohamini.model import get_robot_model
-from alohamini.protocol import encode_command
+from alohamini.protocol import decode_reply, encode_command
 from alohamini.runtime.arm_contact import (
     ArmJointSpec,
     GripperContactCalibration,
@@ -245,6 +245,29 @@ class HostCommandMappingTests(unittest.TestCase):
         self.assertIn("reason=commands rejected", log)
         self.assertIn("rejected_since_last_applied=1", log)
         self.assertIn("last_rejection=Lift has no verified physical height reference", log)
+
+    def test_watchdog_reply_preserves_measured_base_velocity(self):
+        self.host._started = True
+        self.serials["/dev/test-left"].set(8, 58, 2, 80)
+        previous = self.submit({"x.vel": 0.1})
+        keys = ("x.vel", "y.vel", "theta.vel")
+        self.assertTrue(any(previous[key] for key in keys))
+
+        token = b"watchdog:state"
+        clock = time.monotonic
+        with (
+            patch("time.monotonic", side_effect=lambda: clock() + 2.1),
+            patch.object(self.host, "_receive", side_effect=[[b"pc", token], None]),
+            patch.object(self.host, "_states") as states,
+            self.assertLogs("alohamini.runtime.host", level="WARNING"),
+        ):
+            result = self.host.step()
+        reply, _ = decode_reply(states.send_multipart.call_args.args[0][1:], token=token)
+        self.assertEqual(result.status.watchdog_events, 1)
+        self.assertTrue(reply["_safety"]["feedback_valid"])
+        self.assertIsNone(reply["_safety"]["control_owner"])
+        self.assertEqual(self.serials["/dev/test-left"].get(8, 46, 2), 0)
+        self.assertEqual({key: reply[key] for key in keys}, {key: previous[key] for key in keys})
 
     def test_host_saturates_raw_normalized_requests_before_register_write(self):
         for drive_mode in (0, 1):

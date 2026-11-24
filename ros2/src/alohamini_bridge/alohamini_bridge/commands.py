@@ -131,6 +131,10 @@ class RobotCommands:
                 "command_fault": self._fault,
                 "command_count": self._command_count,
                 "command_stream_started": self._identity is not None or self._inflight,
+                "host_control_idle": (
+                    self._snapshot is not None
+                    and self._snapshot.payload["_safety"]["control_owner"] is None
+                ),
                 **{
                     f"resource_{name}_active": resource.active
                     for name, resource in self.resources.items()

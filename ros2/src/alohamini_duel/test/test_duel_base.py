@@ -93,10 +93,17 @@ def test_vehicle_status_distinguishes_motion_permission_and_validates_identity(a
         json.dumps(frame | {"motion_enabled": False}), ROBOT_IDS[0], arena
     )
     assert disabled.motion_enabled is False
+    assert disabled.protection_revocations == 0
+    revoked = VehicleStatus.decode(
+        json.dumps(frame | {"protection_revocations": 1}), ROBOT_IDS[0], arena
+    )
+    assert revoked.protection_revocations == 1
     for invalid in (
         {"arena_id": "不同地图"},
         {"robot_id": ROBOT_IDS[1]},
         {"motion_enabled": "false"},
+        {"protection_revocations": True},
+        {"protection_revocations": -1},
         {"online": True, "pose": None},
     ):
         assert VehicleStatus.decode(json.dumps(frame | invalid), ROBOT_IDS[0], arena) is None
@@ -231,6 +238,68 @@ def test_hardware_preflight_requires_both_start_limits(limits, capsys):
         main(["--arena", "场地.yaml", "--map", "地图.yaml", *limits])
     assert error.value.code == 2
     assert "真机预检必须指定" in capsys.readouterr().err
+
+
+def test_hybrid_uses_only_new_healthy_idle_host_diagnostics(arena, tmp_path):
+    pytest.importorskip("rclpy", reason="需要项目的 ROS 2 运行环境")
+    from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
+    from rclpy.context import Context
+
+    from alohamini_duel.hybrid import HybridCheck
+
+    with ExitStack() as resources:
+        context = Context()
+        context.init(args=[], domain_id=92)
+        resources.callback(context.try_shutdown)
+        node = HybridCheck(context, arena, tmp_path / "map.yaml", False)
+        resources.callback(node.destroy_node)
+        status = DiagnosticStatus(name="AlohaMini Host state bridge", level=DiagnosticStatus.OK)
+        fields = {"command_enabled": "false", "stop_pending": "false"}
+        for changes in (
+            {}, {"host_control_idle": "false"}, {"host_control_idle": "true", "stop_pending": "true"},
+        ):
+            fields.update(changes)
+            status.values = [KeyValue(key=key, value=value) for key, value in fields.items()]
+            node.on_diagnostics(DiagnosticArray(status=[status]))
+            assert node.host_idle_at == -math.inf
+
+        fields["stop_pending"] = "false"
+        status.values = [KeyValue(key=key, value=value) for key, value in fields.items()]
+        wait_started = time.monotonic()
+        node.on_diagnostics(DiagnosticArray(status=[status]))
+        assert node.host_idle_at >= wait_started
+        status.level = DiagnosticStatus.ERROR
+        node.on_diagnostics(DiagnosticArray(status=[status]))
+        assert node.host_idle_at == -math.inf
+
+
+def test_dual_hardware_uses_only_new_healthy_idle_host_diagnostics(arena, tmp_path):
+    pytest.importorskip("rclpy", reason="需要项目的 ROS 2 运行环境")
+    from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
+    from rclpy.context import Context
+
+    from alohamini_duel.dual_hardware import DualCarCheck
+
+    with ExitStack() as resources:
+        context = Context()
+        context.init(args=[], domain_id=93)
+        resources.callback(context.try_shutdown)
+        node = DualCarCheck(context, arena, ROBOT_IDS[0], tmp_path / "map.yaml", False)
+        resources.callback(node.destroy_node)
+        status = DiagnosticStatus(name="AlohaMini Host state bridge", level=DiagnosticStatus.OK)
+        fields = {"command_enabled": "false", "stop_pending": "false", "host_control_idle": "false"}
+        status.values = [KeyValue(key=key, value=value) for key, value in fields.items()]
+        node.on_diagnostics(DiagnosticArray(status=[status]))
+        assert node.host_idle_at == -math.inf
+
+        fields["host_control_idle"] = "true"
+        status.values = [KeyValue(key=key, value=value) for key, value in fields.items()]
+        wait_started = time.monotonic()
+        node.on_diagnostics(DiagnosticArray(status=[status]))
+        assert node.host_idle_at >= wait_started
+        status.level = DiagnosticStatus.ERROR
+        node.on_diagnostics(DiagnosticArray(status=[status]))
+        assert node.host_idle_at == -math.inf
 
 
 def test_preflight_rejects_legacy_bridge_and_invalid_watchdog(arena, map_metadata):
@@ -385,9 +454,9 @@ def test_heartbeat_confirmation_expires_from_original_send_time(arena):
     a, b = (PeerLink(robot, arena) for robot in ROBOT_IDS)
     for index in range(4):
         exchange(a, b, index * 0.05)
-    assert a.online(0.39) is not None
+    assert a.online(0.249) is not None
     # 最近接收的是 0.15 秒的位姿，确认对应 0.10 秒发送的报文。
-    assert a.online(0.41) is None
+    assert a.online(0.251) is None
 
     b.accept(a.encode(POSE_A, 0.0, 0.0, 0.2), 0.2)
     delayed = b.encode(POSE_B, 0.0, 0.0, 0.2)
@@ -483,6 +552,26 @@ def test_heartbeat_tick_acknowledges_latest_packet_already_in_socket(arena, udp_
     assert heartbeat["ack_seq"] == peer.seq
 
 
+def exchange_with_base(base, remote, refresh_pose, peer):
+    refresh_pose()
+    remote.sendto(peer.encode(POSE_B, 0.0, 0.0, time.monotonic()), base.udp.getsockname())
+    assert select.select([base.udp], [], [], 1)[0]
+    base._tick()
+    peer.accept(remote.recv(1024), time.monotonic())
+
+
+def scan_sample(base, *, age=0.0, points=11):
+    from rclpy.time import Time
+    from sensor_msgs.msg import LaserScan
+
+    message = LaserScan(range_min=0.15, range_max=8.0, ranges=[1.0] * points)
+    message.header.frame_id = "laser_frame"
+    message.header.stamp = Time(
+        nanoseconds=base.get_clock().now().nanoseconds - round(age * 1e9)
+    ).to_msg()
+    return message
+
+
 @pytest.mark.parametrize(("source", "lose_pose"), [("duel", False), ("nav", True)])
 def test_base_revokes_motion_permission_until_explicit_reenable(
     arena, udp_duel_base, source, lose_pose,
@@ -496,16 +585,10 @@ def test_base_revokes_motion_permission_until_explicit_reenable(
     move = Twist()
     move.linear.x = 0.06
 
-    def exchange_with_base():
-        refresh_pose()
-        remote.sendto(peer.encode(POSE_B, 0.0, 0.0, time.monotonic()), base.udp.getsockname())
-        assert select.select([base.udp], [], [], 1)[0]
-        base._tick()
-        peer.accept(remote.recv(1024), time.monotonic())
-
+    base._scan(scan_sample(base))
     assert not base._enable(request, SetBool.Response()).success
     for _ in range(5):
-        exchange_with_base()
+        exchange_with_base(base, remote, refresh_pose, peer)
     assert base.online and base._enable(request, SetBool.Response()).success
     base._command(source, move)
     assert base.arbiter.select(POSE_A, base.link.remote, time.monotonic()) != STOP
@@ -513,7 +596,7 @@ def test_base_revokes_motion_permission_until_explicit_reenable(
     if lose_pose:
         base.odometry = None
     if not lose_pose:
-        base.link.acked_sent_at = -math.inf
+        base.link.acked_sent_at = time.monotonic() - 0.17
     assert not base._enable(request, SetBool.Response()).success
     base._tick()
     if not lose_pose:
@@ -522,13 +605,90 @@ def test_base_revokes_motion_permission_until_explicit_reenable(
 
     for _ in range(5):
         base._command(source, move)
-        exchange_with_base()
+        exchange_with_base(base, remote, refresh_pose, peer)
         assert base.arbiter.select(POSE_A, base.link.remote, time.monotonic()) == STOP
     assert base.online and not base.arbiter.enabled
     assert base._enable(request, SetBool.Response()).success
     assert base.arbiter.select(POSE_A, base.link.remote, time.monotonic()) == STOP
     base._command(source, move)
     assert base.arbiter.select(POSE_A, base.link.remote, time.monotonic()) != STOP
+
+
+@pytest.mark.parametrize(
+    ("source", "fault"),
+    [("duel", "停止到包"), ("nav", "旧时戳"), ("nav", "有效回波不足")],
+)
+def test_base_requires_fresh_scan_and_revokes_motion(arena, udp_duel_base, source, fault):
+    import rclpy
+    from geometry_msgs.msg import Twist
+    from rclpy.qos import qos_profile_sensor_data
+    from sensor_msgs.msg import LaserScan
+    from std_srvs.srv import SetBool
+
+    base, remote, refresh_pose = udp_duel_base
+    peer = PeerLink(ROBOT_IDS[1], arena)
+    enable = SetBool.Request(data=True)
+    for _ in range(5):
+        exchange_with_base(base, remote, refresh_pose, peer)
+    assert base.online
+    assert not base._enable(enable, SetBool.Response()).success
+
+    for timer in base.timers:
+        timer.cancel()
+    with ExitStack() as resources:
+        probe = rclpy.create_node("duel_scan_guard_probe", use_global_arguments=False)
+        resources.callback(probe.destroy_node)
+        publisher = probe.create_publisher(LaserScan, "/scan_filtered", qos_profile_sensor_data)
+        outputs = []
+        probe.create_subscription(Twist, "/cmd_vel", outputs.append, 1)
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and (
+            not publisher.get_subscription_count() or not base.velocity_pub.get_subscription_count()
+        ):
+            rclpy.spin_once(probe, timeout_sec=0.01)
+        assert publisher.get_subscription_count() == 1
+        assert base.velocity_pub.get_subscription_count() == 1
+
+        def publish_scan(age=0.0, points=11):
+            publisher.publish(scan_sample(base, age=age, points=points))
+            rclpy.spin_once(base, timeout_sec=0.1)
+
+        def check_output(speed):
+            outputs.clear()
+            exchange_with_base(base, remote, refresh_pose, peer)
+            deadline = time.monotonic() + 0.1
+            while time.monotonic() < deadline and not outputs:
+                rclpy.spin_once(probe, timeout_sec=0.01)
+            assert outputs and outputs[-1].linear.x == pytest.approx(speed)
+            assert base.online
+
+        publish_scan(age=0.14)
+        exchange_with_base(base, remote, refresh_pose, peer)
+        assert base._enable(enable, SetBool.Response()).success
+        move = Twist()
+        move.linear.x = 0.06
+        base._command(source, move)
+        check_output(0.06)
+
+        if fault == "停止到包":
+            header, _ = base.scan
+            base.scan = header, time.monotonic() - 0.22
+        if fault == "旧时戳":
+            publish_scan(age=0.31)
+        if fault == "有效回波不足":
+            publish_scan(points=10)
+        base._command(source, move)
+        check_output(0.0)
+        assert not base.arbiter.enabled
+        assert not base._enable(enable, SetBool.Response()).success
+
+        publish_scan()
+        base._command(source, move)
+        check_output(0.0)
+        assert base._enable(enable, SetBool.Response()).success
+        check_output(0.0)
+        base._command(source, move)
+        check_output(0.06)
 
 
 def test_arbitration_priority_timeout_and_stop_recovery(arena):
@@ -575,3 +735,33 @@ def test_geometry_budgets_tf_and_communication_age_even_for_newly_received_pose(
     assert arbiter.limit(velocity, POSE_A, peer, 1.0) == velocity
     assert arbiter.limit(velocity, POSE_A, replace(peer, pose=(1.45, 2.4, 0.0)), 1.0) == STOP
     assert arbiter.limit(velocity, POSE_A, replace(peer, confirmed_send_at=0.8), 1.0) == STOP
+
+
+def test_agile_arbiter_parameters_allow_higher_combat_speed_and_yaw(arena):
+    arbiter = VelocityArbiter(arena, max_speed=0.24, max_yaw_speed=0.90, base_radius=0.38, lookahead=0.22)
+    arbiter.enable(True)
+    peer = PeerState("会话", 1, POSE_B, 0.0, 0.0)
+    arbiter.submit("duel", BodyVelocity(0.30, 0.0, 1.2), 0.0)
+    command = arbiter.select(POSE_A, peer, 0.0)
+    assert command.x_m_s == pytest.approx(0.24)
+    assert command.yaw_rad_s == pytest.approx(0.90)
+
+
+def test_live_match_stall_detector_and_honest_clash_scoring():
+    pytest.importorskip("rclpy", reason="需要项目的 ROS 2 运行环境")
+    from alohamini_duel.live_match import StallDetector, evaluate_clash
+
+    det = StallDetector(stall_window=1.0, min_move=0.02, block_window=0.5)
+    assert det.update(0.0, (0.0, 0.0), 0.12, 0.0) is None
+    assert det.update(0.51, (0.0, 0.0), 0.12, 0.0) == "collision_monitor_stop"
+    assert det.update(1.0, (0.0, 0.0), 0.12, 0.12) is None
+    assert det.update(2.1, (0.005, 0.0), 0.12, 0.12) == "motion_stalled"
+    assert det.update(3.0, (0.0, 0.0), 0.12, 0.12) is None
+    assert det.update(3.5, (0.05, 0.0), 0.12, 0.12) is None
+
+    assert evaluate_clash(1.05, 0.12, 10.0, 0.08, False) == ("格挡成功", "shield_b")
+    assert evaluate_clash(1.05, 0.12, 25.0, 0.22, False) == ("侧翼命中", "sword_a")
+    assert evaluate_clash(1.30, 0.12, 10.0, 0.10, True) == ("主动闪避", None)
+    # A 车被刹停原地未移动时严禁判分
+    assert evaluate_clash(1.05, 0.00, 30.0, 0.30, False) == ("进攻受阻（未接敌）", None)
+    assert evaluate_clash(1.40, 0.12, 30.0, 0.30, False) == ("进攻受阻（未接敌）", None)
