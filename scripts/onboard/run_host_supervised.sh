@@ -26,8 +26,8 @@ try:
         if not (ph.openPort() and ph.setBaudRate(1000000)):
             continue
         pos, rc, _ = pk.read2ByteTxRx(ph, 7, 56)
-        if rc == 0 and (pos < lo + 25 or pos > hi - 25):
-            target = max(lo + 150, min(hi - 150, 2500))
+        if rc == 0 and (pos < lo - 40 or pos > hi + 40):
+            target = (lo + 80) if pos < lo - 40 else (hi - 80)
             print(f"[host-supervisor] {side}_gripper ID7={pos} 超出 [{lo},{hi}]，轻柔回位至 {target}...", flush=True)
             pk.write2ByteTxRx(ph, 7, 48, 300)
             pk.write2ByteTxRx(ph, 7, 46, 420)
@@ -48,7 +48,11 @@ while true; do
   "$HOST_BIN" host \
     --robot_model alohamini2edu \
     --calibration "$CAL_FILE" \
-    --bind_host 127.0.0.1 --cameras >>"$LOG_FILE" 2>&1
+    --bind_host 127.0.0.1 --cameras >>"$LOG_FILE" 2>&1 &
+  HOST_PID=$!
+  echo "${PI_PASS:-123456}" | sudo -S renice -n -12 -p "$HOST_PID" >/dev/null 2>&1 || true
+  echo "${PI_PASS:-123456}" | sudo -S ionice -c 1 -n 0 -p "$HOST_PID" >/dev/null 2>&1 || true
+  wait "$HOST_PID"
   rc=$?
   echo "[host-supervisor] $(date -Is) alohamini host 退出 (rc=$rc)，1.5s 后自动拉起..." >>"$LOG_FILE"
   sleep 1.5

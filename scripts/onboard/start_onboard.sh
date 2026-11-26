@@ -7,6 +7,9 @@ ONBOARD_DIR="${ONBOARD_DIR:-/home/pi5/alohamini-duel-onboard}"
 source "$ONBOARD_DIR/config.env"
 
 PI_PASS="${PI_PASS:-123456}"
+ENABLE_VISION="${ENABLE_VISION:-1}"
+VISION_CAM_SERIAL="${VISION_CAM_SERIAL:-forward_right}"
+VISION_UDP_PORT="${VISION_UDP_PORT:-5596}"
 IMAGE="alohamini-duel-p2-check:humble-arm64"
 CYCLONE='<CycloneDDS><Domain id="any"><General><Interfaces><NetworkInterface name="lo"/></Interfaces><AllowMulticast>false</AllowMulticast></General><Discovery><ParticipantIndex>auto</ParticipantIndex><MaxAutoParticipantIndex>64</MaxAutoParticipantIndex><Peers><Peer Address="127.0.0.1"/></Peers></Discovery></Domain></CycloneDDS>'
 STACK_NAME="alohamini-duel-onboard"
@@ -22,11 +25,40 @@ pkill -x "swayidle" 2>/dev/null || true
 sudo /usr/sbin/iw dev wlan0 set power_save off >/dev/null 2>&1 || true
 for dev in /sys/bus/usb/devices/*; do
   [ -f "$dev/authorized" ] || continue
+  ser=$(cat "$dev/serial" 2>/dev/null || true)
+  if [ "$ENABLE_VISION" = "1" ] && [ -n "$ser" ] && [ "$ser" = "$VISION_CAM_SERIAL" ]; then
+    echo 1 | sudo tee "$dev/authorized" >/dev/null 2>&1 || true
+    continue
+  fi
   # 仅匹配带有 Video 类接口 (0e) 的设备，绝不触碰 Hub (09) 或机械臂/雷达/IMU 串口
   if grep -q '^0e$' "$dev"/*/bInterfaceClass 2>/dev/null; then
     echo 0 | sudo tee "$dev/authorized" >/dev/null 2>&1 || true
   fi
 done
+
+# 1.5 启动独立前置单目轻量化视觉进程（仅启用隔离原生总线的前置相机，320x240@15fps）
+pkill -f '/duel_vision\.py' 2>/dev/null || true
+if [ "$ENABLE_VISION" = "1" ] && [ -f "$ONBOARD_DIR/duel_vision.py" ]; then
+  VISION_DEV="/dev/am_camera_${VISION_CAM_SERIAL}"
+  for _ in $(seq 1 15); do
+    [ -e "$VISION_DEV" ] && break
+    sleep 0.2
+  done
+  if [ -e "$VISION_DEV" ]; then
+    HOST_PY="/home/pi5/miniconda3/envs/alohamini_host/bin/python"
+    [ -x "$HOST_PY" ] || HOST_PY="python3"
+    log "启动前置视觉副进程 ($VISION_DEV -> 127.0.0.1:${VISION_UDP_PORT})..."
+    setsid nice -n 12 "$HOST_PY" "$ONBOARD_DIR/duel_vision.py" \
+      --robot-id "$ROBOT_ID" \
+      --device "$VISION_DEV" \
+      --udp-port "$VISION_UDP_PORT" \
+      --fps 12 --width 320 --height 240 \
+      --panel-ppm /tmp/duel_vision_panel.ppm --panel-fps 3 --panel-size 200x150 \
+      --snapshot /tmp/duel_vision_debug.jpg </dev/null >/tmp/duel-vision.log 2>&1 &
+  else
+    log "警告：前置相机 $VISION_DEV 未就绪，视觉降级跳过"
+  fi
+fi
 
 # 2. 自愈本机激光雷达与 IMU 传感器容器（与本机控制栈共用同一个 ROS_DOMAIN_ID，走 lo 直连零延迟）
 REAL_LIDAR=$(readlink -f /dev/lidar_c1)
@@ -95,10 +127,10 @@ else
   BIND_IP="${LOCAL_WLAN_IP:-0.0.0.0}"
   if [[ "$LOCAL_WLAN_IP" == 10.42.0.* ]]; then
     PEER_IP=$([ "$ROBOT_ID" = "sword_a" ] && echo "10.42.0.2" || echo "10.42.0.1")
-    LINK_TIMEOUT="${LINK_TIMEOUT:-0.35}"
+    LINK_TIMEOUT="${LINK_TIMEOUT:-0.85}"
   elif [[ "$LOCAL_WLAN_IP" == 192.168.3.* ]]; then
     PEER_IP=$([ "$ROBOT_ID" = "sword_a" ] && echo "192.168.3.60" || echo "192.168.3.63")
-    LINK_TIMEOUT="${LINK_TIMEOUT:-0.50}"
+    LINK_TIMEOUT="${LINK_TIMEOUT:-0.90}"
   else
     PEER_IP="${DEFAULT_PEER_IP}"
     LINK_TIMEOUT="${LINK_TIMEOUT:-0.45}"
@@ -149,9 +181,10 @@ exec python3 -u -m alohamini_duel.onboard_duel \
   --map /field/map.yaml \
   --peer-ip ${PEER_IP} \
   --udp-port ${DUEL_UDP_PORT:-5595} \
+  --vision-port ${VISION_UDP_PORT:-5596} \
   --http-port ${HTTP_PORT:-8765} \
-  --clashes ${CLASHES:-8} \
-  --duration ${DURATION:-85} \
+  --clashes ${CLASHES:-40} \
+  --duration ${DURATION:-180} \
   --speed ${SPEED:-0.24} \
   --yaw-speed ${YAW_SPEED:-0.95} \
   --base-radius ${BASE_RADIUS:-0.37} \

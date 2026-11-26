@@ -7,6 +7,8 @@ import argparse
 import json
 import math
 import os
+import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -15,11 +17,14 @@ import tkinter as tk
 import tkinter.font as tkfont
 import urllib.error
 import urllib.request
+import wave
 from pathlib import Path
 
 BASE_DIR = Path(os.environ.get("ONBOARD_DIR", "/home/pi5/alohamini-duel-onboard"))
 HTTP_BASE = os.environ.get("DUEL_API_URL", "http://127.0.0.1:8765")
 ENV_FILE = BASE_DIR / "config.env"
+VISION_PANEL_PPM = Path(os.environ.get("DUEL_VISION_PPM", "/tmp/duel_vision_panel.ppm"))
+SFX_DIR = Path("/tmp/duel_sfx")
 
 IS_MAC = sys.platform == "darwin"
 FONT_UI = "PingFang SC" if IS_MAC else "Noto Sans CJK SC"
@@ -74,7 +79,12 @@ PHASE_META = {
 COMBAT_ZH = {
     "idle": "待命",
     "approach": "逼近试探",
+    "orbit": "游走寻隙",
     "circle": "绕步游走",
+    "aim_lock": "锁瞄蓄力",
+    "combo": "连招破防",
+    "block": "看剑格挡",
+    "sidestep_escape": "侧闪脱角",
     "feint": "假动作佯攻",
     "feint_1": "虚晃试探",
     "feint_2": "变向蓄力",
@@ -85,6 +95,94 @@ COMBAT_ZH = {
     "retreat": "拉开身位",
     "counter": "防反斩击",
 }
+
+THREAT_ZH = {
+    "HIGH": ("高劈!", C_RED, "#450a0a"),
+    "LEFT": ("左扫!", "#e879f9", "#3b0764"),
+    "RIGHT": ("右扫!", "#e879f9", "#3b0764"),
+    "LOW": ("低撩!", C_AMBER, "#451a03"),
+    "CENTER": ("中路!", C_ORANGE, "#431407"),
+    "NONE": ("未见", C_TEXT_DIM, "#131e33"),
+}
+OPEN_ZH = {
+    "LEFT": ("左空档", C_CYAN, "#083344"),
+    "RIGHT": ("右空档", C_CYAN, "#083344"),
+    "HIGH": ("高位空", C_GREEN, "#052e16"),
+    "CENTER": ("正中心", C_TEAM_A, "#0c2d48"),
+    "NONE": ("待识别", C_TEXT_DIM, "#131e33"),
+}
+
+
+class SoundFX:
+    """纯标准库合成 WAV 音效生成器（无第三方依赖，异步非阻塞播放）。"""
+
+    SAMPLE_RATE = 22050
+
+    def __init__(self, out_dir: Path = SFX_DIR):
+        self.out_dir = out_dir
+        self.player = shutil.which("pw-play") or shutil.which("aplay")
+        self.files: dict[str, Path] = {}
+        self._last_at: dict[str, float] = {}
+        self._generate_all()
+
+    @classmethod
+    def _synth(cls, segments: list[tuple[float, float, float, float]]) -> bytes:
+        """segments: [(freq_start, freq_end, dur_s, amp), ...]"""
+        frames = bytearray()
+        sr = cls.SAMPLE_RATE
+        for f0, f1, dur, amp in segments:
+            n = max(1, int(sr * dur))
+            phase = 0.0
+            for i in range(n):
+                u = i / float(n)
+                freq = f0 + (f1 - f0) * u
+                env = min(1.0, i / max(1.0, 0.012 * sr)) * math.exp(-3.4 * u)
+                val = int(max(-32767, min(32767, amp * env * math.sin(phase) * 32767)))
+                frames.extend(struct.pack("<h", val))
+                phase += 2.0 * math.pi * freq / sr
+        return bytes(frames)
+
+    def _write_wav(self, name: str, segments: list[tuple[float, float, float, float]]):
+        path = self.out_dir / f"{name}.wav"
+        data = self._synth(segments)
+        with wave.open(str(path), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(self.SAMPLE_RATE)
+            wf.writeframes(data)
+        self.files[name] = path
+
+    def _generate_all(self):
+        try:
+            self.out_dir.mkdir(parents=True, exist_ok=True)
+            self._write_wav("beep", [(880.0, 880.0, 0.09, 0.45)])
+            self._write_wav("start", [(660.0, 660.0, 0.09, 0.48), (1320.0, 1320.0, 0.15, 0.55)])
+            self._write_wav("clash", [(1850.0, 2740.0, 0.15, 0.58)])
+            self._write_wav("block", [(220.0, 440.0, 0.14, 0.58)])
+            self._write_wav("score", [(880.0, 880.0, 0.09, 0.48), (1175.0, 1175.0, 0.13, 0.56)])
+            self._write_wav(
+                "finish",
+                [(523.0, 523.0, 0.11, 0.48), (659.0, 659.0, 0.11, 0.50), (1046.0, 1046.0, 0.20, 0.60)],
+            )
+            self._write_wav("estop", [(420.0, 420.0, 0.11, 0.55), (320.0, 320.0, 0.15, 0.60)])
+        except Exception:
+            self.files.clear()
+
+    def play(self, name: str, cooldown_s: float = 0.25):
+        if not self.player or name not in self.files:
+            return
+        now = time.monotonic()
+        if now - self._last_at.get(name, -math.inf) < cooldown_s:
+            return
+        self._last_at[name] = now
+        try:
+            subprocess.Popen(
+                [self.player, str(self.files[name])],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception:
+            pass
 
 
 def load_config() -> dict[str, str]:
@@ -148,6 +246,12 @@ def demo_status(mode: str = "fighting") -> dict | None:
         "scores": {"sword_a": 3, "shield_b": 2},
         "clash_count": 5,
         "target_clashes": 8,
+        "tempo_mode": "压迫追分",
+        "vision_online": True,
+        "vision_fps": 15.0,
+        "vision_threat": "HIGH",
+        "vision_open_side": "RIGHT",
+        "vision_contact": True,
         "arms_enabled": True,
         "arms_ready": True,
         "motion_enabled": False,
@@ -241,7 +345,19 @@ class DuelPanelApp:
         self._w = 1024
         self._h = 564
         self._font_banner = tkfont.Font(root=root, family=FONT_UI, size=12, weight="bold")
-        self._font_sub = tkfont.Font(root=root, family=FONT_UI, size=11, weight="bold")
+        self._font_sub = tkfont.Font(root=root, family=FONT_UI, size=10, weight="bold")
+        self.sfx = SoundFX()
+        self._vision_photo = None
+        self._vision_mtime: float = -1.0
+        self._flash_color: str = C_CYAN
+        self._flash_text: str = ""
+        self._flash_until: float = 0.0
+        self._prev_phase: str | None = None
+        self._prev_cd_int: int | None = None
+        self._prev_impacts: int = 0
+        self._prev_vcontact: bool = False
+        self._prev_scores: tuple[int, int] | None = None
+        self._prev_event: str = ""
 
         root.title(f"AlohaMini 端侧击剑博弈 · {self.role_name}")
         root.configure(bg=C_BG)
@@ -430,22 +546,105 @@ class DuelPanelApp:
         threading.Thread(target=fetch, daemon=True).start()
         self.root.after(280, self._poll)
 
+    def _trigger_flash(self, color: str, text: str, duration_s: float, sfx_name: str | None = None):
+        self._flash_color = color
+        self._flash_text = text
+        self._flash_until = time.monotonic() + duration_s
+        if sfx_name:
+            self.sfx.play(sfx_name)
+
     def _on_status(self, st: dict | None):
+        if st is not None:
+            phase = str(st.get("phase", "IDLE"))
+            sc = st.get("scores", {}) or {}
+            sa = int(sc.get("sword_a", 0))
+            sb = int(sc.get("shield_b", 0))
+            impacts = int(st.get("impact_count", 0) or 0)
+            vcontact = bool(st.get("vision_contact", False))
+            ev = str(st.get("last_event", "") or "")
+
+            if self._prev_phase is not None:
+                if phase == "COUNTDOWN":
+                    cd_i = max(1, int(math.ceil(float(st.get("countdown_s", 0.0) or 0.0))))
+                    if cd_i != self._prev_cd_int:
+                        self._prev_cd_int = cd_i
+                        self._trigger_flash(C_AMBER, f"⏱ 准备开战  {cd_i}", 0.38, "beep")
+                else:
+                    self._prev_cd_int = None
+
+                if phase in ("RAISING", "FIGHTING") and self._prev_phase not in ("RAISING", "FIGHTING"):
+                    self._trigger_flash(C_CYAN, "⚔  双车亮剑开战！", 0.55, "start")
+                elif phase == "FINISHED" and self._prev_phase != "FINISHED":
+                    self._trigger_flash("#facc15", f"🏆 本局完赛  A {sa} : {sb} B", 0.90, "finish")
+                elif phase == "ESTOP" and self._prev_phase != "ESTOP":
+                    self._trigger_flash(C_RED, "■  已触发紧急停止", 0.80, "estop")
+                elif self._prev_scores is not None and (sa, sb) != self._prev_scores and (sa + sb) > sum(self._prev_scores):
+                    self._trigger_flash(C_GREEN, f"★ 得分！当前 A {sa} : {sb} B", 0.70, "score")
+                elif ev != self._prev_event and "变招" in ev:
+                    self._trigger_flash(C_AMBER, "👁  视觉临场变招破防！", 0.55, "clash")
+                elif ev != self._prev_event and ("盾牌" in ev or "格挡" in ev or "换权" in ev):
+                    self._trigger_flash(C_BLUE, "🛡  盾挡反击！", 0.50, "block")
+                elif (impacts > self._prev_impacts) or (vcontact and not self._prev_vcontact):
+                    self._trigger_flash("#38bdf8", "⚡ 剑盾交锋碰撞！", 0.45, "clash")
+
+            self._prev_phase = phase
+            self._prev_scores = (sa, sb)
+            self._prev_impacts = impacts
+            self._prev_vcontact = vcontact
+            self._prev_event = ev
+
         self.status = st
         if st is not None and "arms_enabled" in st:
             self.arms_enabled = bool(st["arms_enabled"])
-        self._redraw()
+        if st is None:
+            sig = None
+        else:
+            sig = (
+                phase,
+                sa,
+                sb,
+                int(st.get("clash_count", 0) or 0),
+                bool(st.get("bridge_ok")),
+                bool(st.get("peer_connected")),
+                bool(st.get("local_ready")),
+                bool(st.get("peer_ready")),
+                bool(st.get("arms_enabled")),
+                ev,
+            )
+        sentinel = object()
+        prev_sig = getattr(self, "_last_ui_sig", sentinel)
+        if sig != prev_sig:
+            self._last_ui_sig = sig
+            self._redraw()
+
+    def _refresh_vision_photo(self):
+        try:
+            stat = VISION_PANEL_PPM.stat()
+            if (time.time() - stat.st_mtime) > 2.2:
+                self._vision_photo = None
+                return
+            if stat.st_mtime != self._vision_mtime:
+                if self._vision_photo is not None:
+                    try:
+                        self._vision_photo.configure(file=str(VISION_PANEL_PPM))
+                    except Exception:
+                        self._vision_photo = tk.PhotoImage(file=str(VISION_PANEL_PPM))
+                else:
+                    self._vision_photo = tk.PhotoImage(file=str(VISION_PANEL_PPM))
+                self._vision_mtime = stat.st_mtime
+        except Exception:
+            self._vision_photo = None
 
     def _animate(self):
-        self._pulse_phase = (self._pulse_phase + 0.35) % (2.0 * math.pi)
-        # 仅在需要呼吸灯动效或常规心跳时轻刷新（~4 FPS，CPU 极低）
+        self._pulse_phase = (self._pulse_phase + 0.28) % (2.0 * math.pi)
+        self._refresh_vision_photo()
         self._redraw()
-        self.root.after(250, self._animate)
+        self.root.after(330, self._animate)
 
     # ---------------- 矢量绘制原语 ----------------
     def _rr(self, x1, y1, x2, y2, r=14, **kw):
         pts = round_rect_points(x1, y1, x2, y2, r)
-        return self.canvas.create_polygon(pts, smooth=True, splinesteps=20, **kw)
+        return self.canvas.create_polygon(pts, smooth=True, splinesteps=8, **kw)
 
     def _register_btn(self, bid: str, x1: float, y1: float, x2: float, y2: float):
         self._hitboxes.append((bid, x1, y1, x2, y2))
@@ -654,16 +853,20 @@ class DuelPanelApp:
             )
 
         # ==========================================================
-        # BAND 3: 超大高触感主控按钮区 (y: 270 .. H - 78)
+        # BAND 3: 三栏主控区（开始博弈 | 实时前置视觉 HUD | 急停）
         # ==========================================================
         dock_h = 56
         btn_y1 = mid_y2 + 12
         btn_y2 = H - dock_h - 20
-        split_w = int((W - pad * 2 - 14) * 0.57)
-        s_x1, s_x2 = pad, pad + split_w
-        e_x1, e_x2 = s_x2 + 14, W - pad
+        avail_w = W - pad * 2 - 24
+        start_w = int(avail_w * 0.37)
+        vis_w = int(avail_w * 0.33)
+        s_x1, s_x2 = pad, pad + start_w
+        vx1, vx2 = s_x2 + 12, s_x2 + 12 + vis_w
+        e_x1, e_x2 = vx2 + 12, W - pad
 
         self._draw_start_button(s_x1, btn_y1, s_x2, btn_y2, st, pulse)
+        self._draw_vision_card(vx1, btn_y1, vx2, btn_y2, st, pulse)
         self._draw_estop_button(e_x1, btn_y1, e_x2, btn_y2, st, pulse)
 
         # ==========================================================
@@ -706,6 +909,17 @@ class DuelPanelApp:
         cv.create_text(
             ev_x1 + 26, ev_cy, text=ev_text, fill="#cbd5e1", anchor="w", font=(FONT_UI, 11)
         )
+
+        # 全屏声光交互高亮外框与浮标
+        if now < self._flash_until:
+            cv.create_rectangle(3, 3, W - 3, H - 3, outline=self._flash_color, width=6)
+            if self._flash_text:
+                fw = min(460, max(210, len(self._flash_text) * 18 + 44))
+                self._draw_pill(
+                    W / 2 - fw / 2, 14, W / 2 + fw / 2, 54,
+                    self._flash_text, "#07111f", self._flash_color, self._flash_color,
+                    font_size=14, dot_color=self._flash_color,
+                )
 
     def _draw_robot_card(
         self, x1, y1, x2, y2, *,
@@ -857,18 +1071,21 @@ class DuelPanelApp:
             fill=C_TEXT_SUB, anchor="w", font=(FONT_UI, 10, "bold"),
         )
         pips_x1, pips_x2 = x1 + 136, x2 - 18
-        pip_gap = 5
-        pip_w = max(8.0, (pips_x2 - pips_x1 - pip_gap * (target - 1)) / target)
-        for i in range(target):
-            px1 = pips_x1 + i * (pip_w + pip_gap)
-            px2 = px1 + pip_w
-            filled = i < clashes
-            self._rr(
-                px1, y1 + 121, px2, y1 + 131, r=4,
-                fill=(C_CYAN if filled else "#162238"),
-                outline=(C_TEAM_A if filled else "#233554"),
-                width=1,
-            )
+        if target > 12:
+            self._draw_progress_bar(pips_x1, y1 + 121, pips_x2, y1 + 131, clashes / target, C_CYAN)
+        else:
+            pip_gap = 5
+            pip_w = max(8.0, (pips_x2 - pips_x1 - pip_gap * (target - 1)) / target)
+            for i in range(target):
+                px1 = pips_x1 + i * (pip_w + pip_gap)
+                px2 = px1 + pip_w
+                filled = i < clashes
+                self._rr(
+                    px1, y1 + 121, px2, y1 + 131, r=4,
+                    fill=(C_CYAN if filled else "#162238"),
+                    outline=(C_TEAM_A if filled else "#233554"),
+                    width=1,
+                )
 
         # 底部 1D 战术车距条（直观展示 A <-> B 交战距离）
         dist = st.get("dist_m") if st else None
@@ -954,14 +1171,69 @@ class DuelPanelApp:
         cx = (x1 + x2) / 2.0
         cy = (y1 + y2) / 2.0 + dy
 
-        cv.create_text(cx, cy - 16, text=f"{icon}  {headline}", fill=C_TEXT, font=(FONT_UI, 25, "bold"))
+        cv.create_text(cx, cy - 18, text=f"{icon}  {headline}", fill=C_TEXT, font=(FONT_UI, 19, "bold"))
         # 子说明深色半透底条（动态测宽确保任意字体不截断）
         s_meas = self._font_sub.measure(sub)
-        sub_w = min(x2 - x1 - 36, max(280, s_meas + 36))
-        self._rr(cx - sub_w / 2, cy + 20, cx + sub_w / 2, cy + 50, r=12, fill="#06121f", outline="")
-        cv.create_text(cx, cy + 35, text=sub, fill="#e2e8f0", font=(FONT_UI, 11, "bold"))
+        sub_w = min(x2 - x1 - 24, max(210, s_meas + 28))
+        self._rr(cx - sub_w / 2, cy + 16, cx + sub_w / 2, cy + 44, r=11, fill="#06121f", outline="")
+        cv.create_text(cx, cy + 30, text=sub, fill="#e2e8f0", font=(FONT_UI, 10, "bold"))
 
         self._register_btn("start", x1, y1, x2, y2)
+
+    def _draw_vision_card(self, x1, y1, x2, y2, st: dict | None, pulse: float):
+        cv = self.canvas
+        v_on = bool(st and st.get("vision_online"))
+        v_fps = float(st.get("vision_fps", 0.0) or 0.0) if st else 0.0
+        thr_key = str(st.get("vision_threat", "NONE") or "NONE") if st else "NONE"
+        open_key = str(st.get("vision_open_side", "NONE") or "NONE") if st else "NONE"
+        v_hit = bool(st and st.get("vision_contact"))
+        tempo = str(st.get("tempo_mode", "均势博弈") or "均势博弈") if st else "待机"
+
+        bd = C_GREEN if v_hit else (C_CYAN if (v_on and thr_key != "NONE") else (C_BORDER_HI if v_on else C_BORDER))
+        self._rr(x1, y1 + 4, x2, y2 + 4, r=18, fill="#02050c", outline="")
+        self._rr(x1, y1, x2, y2, r=18, fill=C_CARD_ALT, outline=bd, width=2.0 if (v_hit or thr_key != "NONE") else 1.3)
+
+        # 标题行
+        cv.create_text(x1 + 12, y1 + 18, text="👁 前置视觉", fill=C_CYAN, anchor="w", font=(FONT_UI, 11, "bold"))
+        fps_txt = f"{v_fps:.0f}fps" if v_on else "离线"
+        fps_col = C_GREEN if (v_on and v_fps >= 12.0) else (C_AMBER if v_on else C_TEXT_DIM)
+        self._draw_pill(x2 - 68, y1 + 8, x2 - 10, y1 + 28, fps_txt, "#081426", fps_col, fps_col, font_size=9)
+
+        # 左侧 200x150 实时带框相机画面（自适应收缩不越界）
+        img_max_w = min(200, max(140, int((x2 - x1) - 114)))
+        img_h = min(150, int(y2 - y1 - 46))
+        img_x1, img_y1 = x1 + 10, y1 + 34
+        img_x2, img_y2 = img_x1 + img_max_w, img_y1 + img_h
+        cv.create_rectangle(img_x1 - 1, img_y1 - 1, img_x2 + 1, img_y2 + 1, fill="#050912", outline=bd, width=1.4)
+        if self._vision_photo is not None:
+            cv.create_image((img_x1 + img_x2) / 2, (img_y1 + img_y2) / 2, image=self._vision_photo)
+        else:
+            cv.create_text(
+                (img_x1 + img_x2) / 2, (img_y1 + img_y2) / 2,
+                text="前置相机画面\n加载/离线中", fill=C_TEXT_DIM, justify="center", font=(FONT_UI, 10),
+            )
+
+        # 右侧三组垂直视觉/战术胶囊
+        px1, px2 = img_x2 + 8, x2 - 10
+        row_h = max(36, int((img_h - 12) / 3))
+        thr_zh, thr_fg, thr_bg = THREAT_ZH.get(thr_key, (thr_key, C_TEXT_SUB, "#131e33"))
+        open_zh, open_fg, open_bg = OPEN_ZH.get(open_key, (open_key, C_TEXT_SUB, "#131e33"))
+        hit_zh, hit_fg, hit_bg = (
+            ("视觉命中!", C_GREEN, "#052e16")
+            if v_hit
+            else (tempo, C_AMBER if tempo == "压迫追分" else (C_BLUE if tempo == "稳守反击" else C_TEXT_SUB), "#0c172a")
+        )
+        rows = [
+            ("来剑威胁", thr_zh, thr_fg, thr_bg),
+            ("盾牌空档", open_zh, open_fg, open_bg),
+            ("视觉/态势" if v_hit else "当前节奏", hit_zh, hit_fg, hit_bg),
+        ]
+        for idx, (lbl, val, fg, bg) in enumerate(rows):
+            ry1 = img_y1 + idx * (row_h + 6)
+            ry2 = min(img_y2, ry1 + row_h)
+            self._rr(px1, ry1, px2, ry2, r=9, fill=bg, outline="#1f3152", width=1)
+            cv.create_text((px1 + px2) / 2, ry1 + 11, text=lbl, fill=C_TEXT_DIM, font=(FONT_UI, 8))
+            cv.create_text((px1 + px2) / 2, ry2 - 12, text=val, fill=fg, font=(FONT_UI, 10, "bold"))
 
     def _draw_estop_button(self, x1, y1, x2, y2, st: dict | None, pulse: float):
         cv = self.canvas
@@ -989,9 +1261,9 @@ class DuelPanelApp:
 
         cx = (x1 + x2) / 2.0
         cy = (y1 + y2) / 2.0 + dy
-        cv.create_text(cx, cy - 24, text="■  紧急停止", fill=C_TEXT, font=(FONT_UI, 28, "bold"))
-        cv.create_text(cx, cy + 12, text="E - S T O P", fill="#fecaca", font=(FONT_MONO, 16, "bold"))
-        cv.create_text(cx, cy + 42, text="任意一屏按下，双车毫秒级瞬停", fill="#fee2e2", font=(FONT_UI, 11))
+        cv.create_text(cx, cy - 22, text="■  紧急停止", fill=C_TEXT, font=(FONT_UI, 22, "bold"))
+        cv.create_text(cx, cy + 10, text="E - S T O P", fill="#fecaca", font=(FONT_MONO, 14, "bold"))
+        cv.create_text(cx, cy + 36, text="任意一屏按下，双车毫秒级瞬停", fill="#fee2e2", font=(FONT_UI, 10))
 
         self._register_btn("estop", x1, y1, x2, y2)
 
