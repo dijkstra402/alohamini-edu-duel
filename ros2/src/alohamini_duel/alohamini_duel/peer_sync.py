@@ -27,10 +27,11 @@ class PeerState:
 
 
 class PeerLink:
-    def __init__(self, robot_id, arena: Arena):
+    def __init__(self, robot_id, arena: Arena, *, link_timeout: float = LINK_STOP_TIMEOUT):
         self.robot_id = robot_id
         self.peer_id = next(other for other in ROBOT_IDS if other != robot_id)
         self.arena = arena
+        self.link_timeout = float(link_timeout)
         self.session_id = uuid.uuid4().hex
         self.seq = 0
         self.sent_at: OrderedDict[int, float] = OrderedDict()
@@ -43,7 +44,7 @@ class PeerLink:
 
     def encode(self, pose: Pose, vx: float, vy: float, now: float) -> bytes:
         self.seq += 1
-        while self.sent_at and now - self.sent_at[next(iter(self.sent_at))] >= LINK_STOP_TIMEOUT:
+        while self.sent_at and now - self.sent_at[next(iter(self.sent_at))] >= self.link_timeout:
             self.sent_at.popitem(last=False)
         self.sent_at[self.seq] = now
         return json.dumps(
@@ -109,19 +110,19 @@ class PeerLink:
             self.ack_consecutive = 0
         if previous and session == previous.session_id and seq <= previous.seq:
             return
-        recent_pose = previous is not None and now - previous.received_at < LINK_STOP_TIMEOUT
+        recent_pose = previous is not None and now - previous.received_at < self.link_timeout
         self.consecutive = min(self.consecutive + 1, 3) if recent_pose else 1
         sent = self.sent_at.get(ack_seq)
         if (
             confirmed_session == self.session_id
             and self.ack_seq < ack_seq
             and sent is not None
-            and now - sent < LINK_STOP_TIMEOUT
+            and now - sent < self.link_timeout
         ):
             # 迟到的确认不能从接收时刻重新延长运动许可。
             self.ack_consecutive = (
                 min(self.ack_consecutive + 1, 3)
-                if now - self.acked_sent_at < LINK_STOP_TIMEOUT else 1
+                if now - self.acked_sent_at < self.link_timeout else 1
             )
             self.ack_seq, self.acked_sent_at = ack_seq, sent
         self.remote = PeerState(session, seq, pose, now, self.acked_sent_at)
@@ -131,8 +132,8 @@ class PeerLink:
             self.remote is not None
             and self.consecutive >= 3
             and self.ack_consecutive >= 3
-            and now - self.remote.received_at < LINK_STOP_TIMEOUT
-            and now - self.acked_sent_at < LINK_STOP_TIMEOUT
+            and now - self.remote.received_at < self.link_timeout
+            and now - self.acked_sent_at < self.link_timeout
         ):
             return self.remote
         return None

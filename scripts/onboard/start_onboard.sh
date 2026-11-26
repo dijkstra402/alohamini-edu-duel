@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# AlohaMini 树莓派端侧控制栈一键自愈启动脚本（零 PC 依赖）
+set -euo pipefail
+
+ONBOARD_DIR="${ONBOARD_DIR:-/home/pi5/alohamini-duel-onboard}"
+# shellcheck source=/dev/null
+source "$ONBOARD_DIR/config.env"
+
+PI_PASS="${PI_PASS:-123456}"
+IMAGE="alohamini-duel-p2-check:humble-arm64"
+CYCLONE='<CycloneDDS><Domain id="any"><General><Interfaces><NetworkInterface name="lo"/></Interfaces><AllowMulticast>false</AllowMulticast></General><Discovery><ParticipantIndex>auto</ParticipantIndex><MaxAutoParticipantIndex>64</MaxAutoParticipantIndex><Peers><Peer Address="127.0.0.1"/></Peers></Discovery></Domain></CycloneDDS>'
+STACK_NAME="alohamini-duel-onboard"
+
+log() { echo "[onboard-${ROBOT_ID}] $*"; }
+
+echo "$PI_PASS" | sudo -S true >/dev/null 2>&1
+
+# 1. 关闭端侧不再需要的 zenoh-bridge-ros2dds 释放内存，禁用熄屏，关闭 wlan0 省电模式，并静默同 Hub 上闲置的 UVC 摄像头以防 USB Hub 欠压重置
+pkill -x "zenoh-bridge-ros2dds" 2>/dev/null || pkill -f "[z]enoh-bridge-ros2dds" 2>/dev/null || true
+pkill -x "swayidle" 2>/dev/null || true
+[ -x "$ONBOARD_DIR/disable_sleep.sh" ] && bash "$ONBOARD_DIR/disable_sleep.sh" >/dev/null 2>&1 || true
+sudo /usr/sbin/iw dev wlan0 set power_save off >/dev/null 2>&1 || true
+for dev in /sys/bus/usb/devices/*; do
+  [ -f "$dev/authorized" ] || continue
+  # 仅匹配带有 Video 类接口 (0e) 的设备，绝不触碰 Hub (09) 或机械臂/雷达/IMU 串口
+  if grep -q '^0e$' "$dev"/*/bInterfaceClass 2>/dev/null; then
+    echo 0 | sudo tee "$dev/authorized" >/dev/null 2>&1 || true
+  fi
+done
+
+# 2. 自愈本机激光雷达与 IMU 传感器容器（与本机控制栈共用同一个 ROS_DOMAIN_ID，走 lo 直连零延迟）
+REAL_LIDAR=$(readlink -f /dev/lidar_c1)
+REAL_IMU=$(readlink -f /dev/imu_usb)
+CUR_DEV=$(sudo docker inspect --format '{{range .HostConfig.Devices}}{{.PathOnHost}}={{.PathInContainer}} {{end}}' alohamini-edu-sensors 2>/dev/null || true)
+CUR_DOM=$(sudo docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' alohamini-edu-sensors 2>/dev/null | grep '^ROS_DOMAIN_ID=' | cut -d= -f2 || true)
+CUR_DDS=$(sudo docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' alohamini-edu-sensors 2>/dev/null | grep '^CYCLONEDDS_URI=' || true)
+IS_UP=$(sudo docker inspect --format '{{.State.Running}}' alohamini-edu-sensors 2>/dev/null || echo false)
+if [ "$IS_UP" != "true" ] || [ "$CUR_DOM" != "$ROS_DOMAIN_ID" ] || [[ "$CUR_DDS" != *"MaxAutoParticipantIndex>64"* ]] || [[ "$CUR_DEV" != *"${REAL_LIDAR}=/dev/lidar_c1"* ]] || [[ "$CUR_DEV" != *"${REAL_IMU}=/dev/imu_usb"* ]]; then
+  log "重建本机传感器容器 (domain=$ROS_DOMAIN_ID, lidar=$REAL_LIDAR, imu=$REAL_IMU)..."
+  sudo docker rm -f alohamini-edu-sensors >/dev/null 2>&1 || true
+  sudo docker run -d --name alohamini-edu-sensors --network host \
+    --device "${REAL_LIDAR}:/dev/lidar_c1" --device "${REAL_IMU}:/dev/imu_usb" \
+    -e "ROS_DOMAIN_ID=${ROS_DOMAIN_ID}" -e ROS_LOCALHOST_ONLY=0 -e RMW_IMPLEMENTATION=rmw_cyclonedds_cpp \
+    -e "CYCLONEDDS_URI=${CYCLONE}" \
+    alohamini-edu-sensors:jazzy ros2 launch alohamini_sensors sensors.launch.py >/dev/null
+  sleep 4
+fi
+
+FORCE_RESTART_HOST=0
+for arg in "$@"; do
+  if [ "$arg" = "--restart-host" ]; then
+    FORCE_RESTART_HOST=1
+  fi
+done
+
+# 3. 自愈本机 alohamini host（由 run_host_supervised.sh 守护：自动夹爪预检回位 + 偶发 USB 重置 1.5s 自动拉起）
+if [ "$FORCE_RESTART_HOST" = "1" ]; then
+  log "强制重启本机 alohamini host 守护进程..."
+  pkill -f 'run_host_supervised\.sh' 2>/dev/null || true
+  pkill -f '/alohamini host --robot_model' 2>/dev/null || true
+  sleep 1.5
+fi
+if ! pgrep -f 'run_host_supervised\.sh' >/dev/null 2>&1 && ! ss -tln 2>/dev/null | grep -q ':5555 '; then
+  log "启动本机 alohamini host 守护进程 (127.0.0.1, 无相机模式)..."
+  setsid bash "$ONBOARD_DIR/run_host_supervised.sh" </dev/null >/dev/null 2>&1 &
+  # 等待 5555 监听就绪（最长 12 秒，给夹爪回位 + 升降轴归零留足余量）
+  for _ in $(seq 1 24); do
+    if ss -tln 2>/dev/null | grep -q ':5555 '; then
+      log "alohamini host 端口 5555 已就绪，等待升降轴归零..."
+      sleep 2.5
+      break
+    fi
+    sleep 0.5
+  done
+elif ! ss -tln 2>/dev/null | grep -q ':5555 '; then
+  log "等待守护进程自动恢复 alohamini host (5555)..."
+  for _ in $(seq 1 20); do
+    if ss -tln 2>/dev/null | grep -q ':5555 '; then
+      break
+    fi
+    sleep 0.5
+  done
+fi
+
+# 4. 运行模式：默认 STANDALONE=0（双车联机主从仲裁版，自动适配 10.42.0.* 热点直连或 192.168.3.* 局域网）
+STANDALONE="${STANDALONE:-0}"
+if [ "$STANDALONE" = "1" ]; then
+  BIND_IP="127.0.0.1"
+  PEER_IP="127.0.0.1"
+  START_BASE="false"
+  EXTRA_DUEL_ARGS="--standalone"
+  log "运行模式：100% 免联网纯激光雷达独立博弈 (start_base=false)"
+else
+  LOCAL_WLAN_IP=$(ip -4 -o addr show wlan0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1 || true)
+  BIND_IP="${LOCAL_WLAN_IP:-0.0.0.0}"
+  if [[ "$LOCAL_WLAN_IP" == 10.42.0.* ]]; then
+    PEER_IP=$([ "$ROBOT_ID" = "sword_a" ] && echo "10.42.0.2" || echo "10.42.0.1")
+    LINK_TIMEOUT="${LINK_TIMEOUT:-0.35}"
+  elif [[ "$LOCAL_WLAN_IP" == 192.168.3.* ]]; then
+    PEER_IP=$([ "$ROBOT_ID" = "sword_a" ] && echo "192.168.3.60" || echo "192.168.3.63")
+    LINK_TIMEOUT="${LINK_TIMEOUT:-0.50}"
+  else
+    PEER_IP="${DEFAULT_PEER_IP}"
+    LINK_TIMEOUT="${LINK_TIMEOUT:-0.45}"
+  fi
+  START_BASE="true"
+  EXTRA_DUEL_ARGS=""
+  log "运行模式：Wi-Fi 双车联机 wlan0=$BIND_IP -> peer=$PEER_IP (ports ${BIND_PORT}<->${PEER_PORT}, duel_udp=${DUEL_UDP_PORT}, link_timeout=${LINK_TIMEOUT})"
+fi
+
+# 5. 启动端侧 ROS 2 Humble 控制栈 + 博弈引擎（同容器、走 lo 回环）
+sudo docker rm -f "$STACK_NAME" >/dev/null 2>&1 || true
+sudo docker run -d \
+  --init \
+  --name "$STACK_NAME" \
+  --network host \
+  --entrypoint /bin/bash \
+  -v "$ONBOARD_DIR/base_install:/tmp/duel-colcon/install:ro" \
+  -v "$ONBOARD_DIR/overlay_install:/tmp/m4-overlay/install:ro" \
+  -v "$ONBOARD_DIR/meshes:/tmp/duel-colcon/install/alohamini_core/local/lib/python3.10/dist-packages/alohamini/_assets/alohamini2edu/meshes/visual:ro" \
+  -v "$ONBOARD_DIR/calibration:/calibration:ro" \
+  -v "$ONBOARD_DIR/field:/field:ro" \
+  -e "ROS_DOMAIN_ID=${ROS_DOMAIN_ID}" \
+  -e "ROS_LOCALHOST_ONLY=0" \
+  -e "RMW_IMPLEMENTATION=rmw_cyclonedds_cpp" \
+  -e "CYCLONEDDS_URI=${CYCLONE}" \
+  -e "HOME=/tmp" \
+  "$IMAGE" \
+  -c "set -e
+source /opt/ros/humble/setup.bash
+source /tmp/duel-colcon/install/setup.bash
+source /tmp/m4-overlay/install/local_setup.bash
+ros2 run tf2_ros static_transform_publisher --x 0.20 --z 0.12 --yaw 3.141592653589793 --frame-id base_link --child-frame-id laser_frame &
+ros2 run tf2_ros static_transform_publisher --x 0.0 --y 0.0 --z 0.0 --frame-id base_link --child-frame-id imu_link &
+ros2 launch alohamini_duel duel_hw.launch.py \
+  robot_id:=${ROBOT_ID} map:=/field/map.yaml arena:=/field/arena.yaml \
+  host:=127.0.0.1 peer_ip:=${PEER_IP} bind_ip:=${BIND_IP} bind_port:=${BIND_PORT} peer_port:=${PEER_PORT} \
+  start_base:=${START_BASE} start_sensors:=false referee_status:=true use_nav2:=false use_rviz:=false base_only:=false \
+  ekf_params:=/tmp/m4-overlay/install/alohamini_duel/share/alohamini_duel/config/ekf_duel.yaml \
+  collision_params:=/tmp/m4-overlay/install/alohamini_duel/share/alohamini_duel/config/collision_duel.yaml \
+  max_speed:=${SPEED:-0.24} max_yaw_speed:=${YAW_SPEED:-0.95} base_radius:=${BASE_RADIUS:-0.37} lookahead:=0.20 \
+  scan_timeout:=0.45 max_scan_age:=0.55 link_timeout:=${LINK_TIMEOUT:-0.40} &
+sleep 8
+ros2 service call /lifecycle_manager_collision_monitor/manage_nodes nav2_msgs/srv/ManageLifecycleNodes '{command: 3}' >/dev/null 2>&1 || true
+ros2 service call /lifecycle_manager_collision_monitor/manage_nodes nav2_msgs/srv/ManageLifecycleNodes '{command: 0}' >/dev/null 2>&1 || true
+exec python3 -u -m alohamini_duel.onboard_duel \
+  --robot-id ${ROBOT_ID} \
+  --arena /field/arena.yaml \
+  --map /field/map.yaml \
+  --peer-ip ${PEER_IP} \
+  --udp-port ${DUEL_UDP_PORT:-5595} \
+  --http-port ${HTTP_PORT:-8765} \
+  --clashes ${CLASHES:-8} \
+  --duration ${DURATION:-85} \
+  --speed ${SPEED:-0.24} \
+  --yaw-speed ${YAW_SPEED:-0.95} \
+  --base-radius ${BASE_RADIUS:-0.37} \
+  --arms ${EXTRA_DUEL_ARGS}" >/dev/null
+
+log "等待端侧引擎 HTTP API (127.0.0.1:${HTTP_PORT:-8765}) 就绪..."
+for _ in $(seq 1 40); do
+  if curl -fsS "http://127.0.0.1:${HTTP_PORT:-8765}/status" >/dev/null 2>&1; then
+    log "端侧控制栈与博弈引擎全部就绪！"
+    exit 0
+  fi
+  sleep 0.5
+done
+log "警告：等待 HTTP API 超时，请检查 sudo docker logs $STACK_NAME"
+exit 1

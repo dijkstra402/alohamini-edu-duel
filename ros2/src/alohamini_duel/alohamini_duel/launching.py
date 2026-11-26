@@ -12,6 +12,8 @@ from launch_ros.descriptions import ParameterFile
 
 from .arena import BASE_RADIUS, ROBOT_IDS, Arena
 from .cmd_vel_arbiter import COMMAND_TIMEOUT, LOOKAHEAD, MAX_SPEED, MAX_YAW_SPEED
+from .peer_sync import LINK_STOP_TIMEOUT
+from .status import MAX_SCAN_AGE, SCAN_TIMEOUT
 
 
 def _nodes(context, *, simulation):
@@ -110,12 +112,15 @@ def _nodes(context, *, simulation):
                             "max_yaw_speed": float(value("max_yaw_speed")),
                             "base_radius": float(value("base_radius")),
                             "lookahead": float(value("lookahead")),
+                            "scan_timeout": float(value("scan_timeout")),
+                            "max_scan_age": float(value("max_scan_age")),
+                            "link_timeout": float(value("link_timeout")),
                         }
                     ],
                     output="screen",
                 )
             ]
-            if not simulation or value("start_base").lower() == "true"
+            if value("start_base").lower() == "true"
             else []
         ),
         *(
@@ -169,9 +174,12 @@ def vehicle_launch(*, simulation):
             DeclareLaunchArgument("max_yaw_speed", default_value=str(MAX_YAW_SPEED)),
             DeclareLaunchArgument("base_radius", default_value=str(BASE_RADIUS)),
             DeclareLaunchArgument("lookahead", default_value=str(LOOKAHEAD)),
+            DeclareLaunchArgument("scan_timeout", default_value=str(SCAN_TIMEOUT)),
+            DeclareLaunchArgument("max_scan_age", default_value=str(MAX_SCAN_AGE)),
+            DeclareLaunchArgument("link_timeout", default_value=str(LINK_STOP_TIMEOUT)),
+            DeclareLaunchArgument("start_base", default_value="true"),
             *(
                 [
-                    DeclareLaunchArgument("start_base", default_value="true"),
                     DeclareLaunchArgument("lidar_from_map", default_value="false"),
                 ]
                 if simulation

@@ -1,0 +1,1053 @@
+#!/usr/bin/env python3
+"""AlohaMini 树莓派端侧 1024×600 触屏击剑博弈控制台（矢量高颜值电竞 HUD 版，~22 MiB 内存）。"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+import tkinter.font as tkfont
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+BASE_DIR = Path(os.environ.get("ONBOARD_DIR", "/home/pi5/alohamini-duel-onboard"))
+HTTP_BASE = os.environ.get("DUEL_API_URL", "http://127.0.0.1:8765")
+ENV_FILE = BASE_DIR / "config.env"
+
+IS_MAC = sys.platform == "darwin"
+FONT_UI = "PingFang SC" if IS_MAC else "Noto Sans CJK SC"
+FONT_MONO = "Menlo" if IS_MAC else "DejaVu Sans Mono"
+
+# ---- 视觉色板（深空黑曜石 + 赛博蓝/紫双阵营）----
+C_BG = "#060a13"
+C_GRID = "#0d1629"
+C_CARD = "#0e1729"
+C_CARD_ALT = "#111d33"
+C_BORDER = "#1e2e4d"
+C_BORDER_HI = "#2e446e"
+C_TEXT = "#f8fafc"
+C_TEXT_SUB = "#94a3b8"
+C_TEXT_DIM = "#64748b"
+
+C_TEAM_A = "#38bdf8"      # A 车：电光蓝
+C_TEAM_A_BG = "#0c2d48"
+C_TEAM_B = "#c084fc"      # B 车：霓虹紫
+C_TEAM_B_BG = "#2e1065"
+
+C_GREEN = "#22c55e"
+C_GREEN_DEEP = "#059669"
+C_GREEN_DARK = "#064e3b"
+C_AMBER = "#f59e0b"
+C_AMBER_DEEP = "#d97706"
+C_ORANGE = "#f97316"
+C_ORANGE_DEEP = "#ea580c"
+C_RED = "#ef4444"
+C_RED_DEEP = "#dc2626"
+C_RED_DARK = "#7f1d1d"
+C_CYAN = "#06b6d4"
+C_CYAN_DEEP = "#0284c7"
+C_BLUE = "#3b82f6"
+C_BLUE_DEEP = "#2563eb"
+
+PHASE_META = {
+    "IDLE": ("待机就绪", C_GREEN, "#052e16"),
+    "LOCALIZING": ("全图重定位中", C_AMBER, "#451a03"),
+    "READY_WAIT": ("等待对手就绪", C_AMBER, "#451a03"),
+    "COUNTDOWN": ("同步倒计时", C_ORANGE, "#431407"),
+    "ARMING": ("双车同步使能", C_BLUE, "#172554"),
+    "RAISING": ("亮剑起手", C_CYAN, "#083344"),
+    "FIGHTING": ("激战交锋中", C_CYAN, "#083344"),
+    "STOWING": ("赛后安全收臂", "#a855f7", "#3b0764"),
+    "FINISHED": ("本局完赛", C_GREEN, "#052e16"),
+    "ESTOP": ("已触发急停", C_RED, "#450a0a"),
+    "ERROR": ("运行异常", C_RED, "#450a0a"),
+    "OFFLINE": ("底层服务离线", C_TEXT_DIM, "#1e293b"),
+}
+
+COMBAT_ZH = {
+    "idle": "待命",
+    "approach": "逼近试探",
+    "circle": "绕步游走",
+    "feint": "假动作佯攻",
+    "feint_1": "虚晃试探",
+    "feint_2": "变向蓄力",
+    "lunge": "重剑突刺",
+    "thrust": "重剑突刺",
+    "reset": "回撤重整",
+    "clash": "剑刃交锋",
+    "retreat": "拉开身位",
+    "counter": "防反斩击",
+}
+
+
+def load_config() -> dict[str, str]:
+    cfg = {"ROBOT_ID": "sword_a", "ROLE_NAME": "A 车·右手剑", "DEFAULT_PEER_IP": "10.42.0.2"}
+    if ENV_FILE.exists():
+        for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                cfg[k.strip()] = v.strip().strip('"').strip("'")
+    return cfg
+
+
+def api_get(path: str, timeout: float = 0.8) -> dict | None:
+    try:
+        with urllib.request.urlopen(f"{HTTP_BASE}{path}", timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
+def api_post(path: str, payload: dict | None = None, timeout: float = 1.5) -> dict | None:
+    data = json.dumps(payload or {}).encode("utf-8")
+    req = urllib.request.Request(
+        f"{HTTP_BASE}{path}",
+        data=data,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:
+        return {"ok": False, "message": str(exc)}
+
+
+def demo_status(mode: str = "fighting") -> dict | None:
+    if mode == "offline":
+        return None
+    base = {
+        "robot_id": "sword_a",
+        "peer_id": "shield_b",
+        "peer_ip": "10.42.0.2",
+        "peer_connected": True,
+        "duel_base_online": True,
+        "peer_duel_online": True,
+        "bridge_ok": True,
+        "bridge_msg": "ok",
+        "peer_bridge_ok": True,
+        "battery_v": 11.5,
+        "peer_battery_v": 11.2,
+        "fit_pct": 96.4,
+        "peer_fit_pct": 94.8,
+        "pose": [-0.62, 0.12, 0.08],
+        "dist_m": 1.26,
+        "phase": "IDLE",
+        "combat_state": "idle",
+        "local_ready": False,
+        "peer_ready": True,
+        "countdown_s": 0.0,
+        "scores": {"sword_a": 3, "shield_b": 2},
+        "clash_count": 5,
+        "target_clashes": 8,
+        "arms_enabled": True,
+        "arms_ready": True,
+        "motion_enabled": False,
+        "actuator_enabled": False,
+        "last_event": "直连链路稳定（1.8 ms），对手已就绪，点击「开始击剑博弈」即刻开战",
+        "error_msg": "",
+    }
+    if mode == "fighting":
+        base.update(
+            phase="FIGHTING",
+            combat_state="thrust",
+            local_ready=True,
+            peer_ready=True,
+            motion_enabled=True,
+            actuator_enabled=True,
+            dist_m=1.18,
+            last_event="第 5 回合：A 车重剑突刺命中得分！当前比分 3 : 2",
+        )
+    elif mode == "countdown":
+        base.update(
+            phase="COUNTDOWN",
+            countdown_s=2.4,
+            local_ready=True,
+            peer_ready=True,
+            scores={"sword_a": 0, "shield_b": 0},
+            clash_count=0,
+            last_event="双方就绪！3 秒后同步开战，请退至围栏外！",
+        )
+    elif mode == "estop":
+        base.update(
+            phase="ESTOP",
+            local_ready=False,
+            peer_ready=False,
+            last_event="【急停已触发】双车底盘与双臂已毫秒级刹车禁用",
+        )
+    return base
+
+
+def round_rect_points(x1: float, y1: float, x2: float, y2: float, r: float) -> list[float]:
+    r = max(2.0, min(r, (x2 - x1) / 2.0, (y2 - y1) / 2.0))
+    return [
+        x1 + r, y1,
+        x1 + r, y1,
+        x2 - r, y1,
+        x2 - r, y1,
+        x2, y1,
+        x2, y1 + r,
+        x2, y1 + r,
+        x2, y2 - r,
+        x2, y2 - r,
+        x2, y2,
+        x2 - r, y2,
+        x2 - r, y2,
+        x1 + r, y2,
+        x1 + r, y2,
+        x1, y2,
+        x1, y2 - r,
+        x1, y2 - r,
+        x1, y1 + r,
+        x1, y1 + r,
+        x1, y1,
+    ]
+
+
+class DuelPanelApp:
+    def __init__(self, root: tk.Tk, cfg: dict[str, str], demo_mode: str | None = None):
+        self.root = root
+        self.cfg = cfg
+        self.demo_mode = demo_mode
+        self.robot_id = cfg.get("ROBOT_ID", "sword_a")
+        self.is_a = self.robot_id == "sword_a"
+        self.role_name = cfg.get("ROLE_NAME", "A 车·右手剑" if self.is_a else "B 车·右手剑")
+        self.self_tag = "A 车" if self.is_a else "B 车"
+        self.peer_tag = "B 车" if self.is_a else "A 车"
+        self.self_color = C_TEAM_A if self.is_a else C_TEAM_B
+        self.self_bg = C_TEAM_A_BG if self.is_a else C_TEAM_B_BG
+        self.peer_color = C_TEAM_B if self.is_a else C_TEAM_A
+        self.peer_bg = C_TEAM_B_BG if self.is_a else C_TEAM_A_BG
+
+        self.status: dict | None = demo_status(demo_mode) if demo_mode else None
+        self.busy_stack = False
+        self.arms_enabled = True
+        self.fullscreen = False
+        self.local_event = "正在连接本机端侧博弈引擎..."
+        self.local_event_until = 0.0
+
+        self._hitboxes: list[tuple[str, float, float, float, float]] = []
+        self._pressed_id: str | None = None
+        self._press_xy: tuple[float, float] = (0.0, 0.0)
+        self._pulse_phase = 0.0
+        self._w = 1024
+        self._h = 564
+        self._font_banner = tkfont.Font(root=root, family=FONT_UI, size=12, weight="bold")
+        self._font_sub = tkfont.Font(root=root, family=FONT_UI, size=11, weight="bold")
+
+        root.title(f"AlohaMini 端侧击剑博弈 · {self.role_name}")
+        root.configure(bg=C_BG)
+        root.geometry("1024x564+0+0")
+        root.minsize(960, 520)
+
+        self.canvas = tk.Canvas(
+            root,
+            bg=C_BG,
+            highlightthickness=0,
+            bd=0,
+            width=self._w,
+            height=self._h,
+        )
+        self.canvas.pack(fill="both", expand=True)
+
+        self.canvas.bind("<Configure>", self._on_resize)
+        self.canvas.bind("<ButtonPress-1>", self._on_press)
+        self.canvas.bind("<ButtonRelease-1>", self._on_release)
+        self.canvas.bind("<Motion>", self._on_motion)
+
+        # 键盘快捷键：空格/Esc 一键急停，F11 全屏
+        root.bind("<Escape>", lambda _e: self.on_estop())
+        root.bind("<space>", lambda _e: self.on_estop())
+        root.bind("<F11>", lambda _e: self.on_toggle_fullscreen())
+
+        self._redraw()
+        self._animate()
+        if not self.demo_mode:
+            self._poll()
+
+    # ---------------- 交互事件 ----------------
+    def _on_resize(self, ev):
+        if ev.width >= 300 and ev.height >= 200:
+            self._w = ev.width
+            self._h = ev.height
+            self._redraw()
+
+    def _hit_test(self, x: float, y: float) -> str | None:
+        for bid, x1, y1, x2, y2 in reversed(self._hitboxes):
+            if x1 <= x <= x2 and y1 <= y <= y2:
+                return bid
+        return None
+
+    def _on_motion(self, ev):
+        bid = self._hit_test(ev.x, ev.y)
+        self.canvas.configure(cursor="hand2" if bid else "")
+
+    def _on_press(self, ev):
+        bid = self._hit_test(ev.x, ev.y)
+        if bid:
+            self._pressed_id = bid
+            self._press_xy = (float(ev.x), float(ev.y))
+            self._redraw()
+
+    def _on_release(self, ev):
+        pressed = self._pressed_id
+        px, py = self._press_xy
+        self._pressed_id = None
+        if not pressed:
+            return
+        hit = self._hit_test(ev.x, ev.y)
+        moved = math.hypot(float(ev.x) - px, float(ev.y) - py)
+        self._redraw()
+        # 电容触屏容错：抬手时仍在目标区内，或手指抖动位移 < 48px 均视为有效点击
+        if hit != pressed and moved > 48.0:
+            return
+        print(f"[panel] tap={pressed} at ({ev.x},{ev.y}) moved={moved:.1f}", flush=True)
+        if pressed == "start":
+            self.on_start_or_cancel()
+        elif pressed == "estop":
+            self.on_estop()
+        elif pressed == "reloc":
+            self.on_reloc()
+        elif pressed == "boot":
+            self.on_start_services(restart_host=True)
+        elif pressed == "arms":
+            self.on_toggle_arms()
+        elif pressed == "fullscreen":
+            self.on_toggle_fullscreen()
+
+    # ---------------- 业务动作（与原版 100% 兼容） ----------------
+    def _set_local_event(self, text: str, hold_s: float = 4.0):
+        self.local_event = text
+        self.local_event_until = time.monotonic() + hold_s
+        self._redraw()
+
+    def on_toggle_fullscreen(self):
+        self.fullscreen = not self.fullscreen
+        try:
+            self.root.attributes("-fullscreen", self.fullscreen)
+        except Exception:
+            pass
+        self._redraw()
+
+    def on_start_or_cancel(self):
+        if self.demo_mode:
+            self._set_local_event("演示模式：点击了主操作按钮")
+            return
+        st = self.status
+        if st is None:
+            self.on_start_services(restart_host=False)
+            return
+        if not st.get("bridge_ok", False):
+            self.on_start_services(restart_host=True)
+            return
+        phase = st.get("phase", "IDLE")
+        if phase in ("READY_WAIT", "LOCALIZING", "COUNTDOWN"):
+            threading.Thread(target=lambda: api_post("/cancel"), daemon=True).start()
+            self._set_local_event("正在取消准备...")
+        elif phase in ("ARMING", "RAISING", "FIGHTING", "STOWING"):
+            self.on_estop()
+        else:
+            threading.Thread(target=self._do_ready, daemon=True).start()
+            self._set_local_event("已发送本机就绪信号...")
+
+    def _do_ready(self):
+        res = api_post("/ready")
+        if res and not res.get("ok", True):
+            msg = res.get("message", "")
+            self.root.after(0, lambda: self._set_local_event(f"无法准备：{msg}", 5.0))
+
+    def on_estop(self):
+        if self.demo_mode:
+            self.status = demo_status("estop")
+            self._set_local_event("【演示】已触发紧急停止！")
+            return
+        threading.Thread(
+            target=lambda: api_post("/estop", {"reason": f"{self.role_name} 屏幕急停按钮触发"}, timeout=1.0),
+            daemon=True,
+        ).start()
+        estop_sh = BASE_DIR / "estop_onboard.sh"
+        if estop_sh.exists():
+            threading.Thread(
+                target=lambda: subprocess.run(["bash", str(estop_sh)], check=False),
+                daemon=True,
+            ).start()
+        self._set_local_event("【急停已触发】双车立即刹车禁用！", 6.0)
+
+    def on_reloc(self):
+        if self.demo_mode:
+            self._set_local_event("演示模式：已发起双车 360° 全图重定位")
+            return
+        threading.Thread(target=lambda: api_post("/reloc"), daemon=True).start()
+        self._set_local_event("已发起双车全图自动重定位...")
+
+    def on_toggle_arms(self):
+        self.arms_enabled = not self.arms_enabled
+        if not self.demo_mode:
+            val = self.arms_enabled
+            threading.Thread(target=lambda: api_post("/arms", {"enabled": val}), daemon=True).start()
+        self._set_local_event("已开启双臂挥剑动作" if self.arms_enabled else "已切换为仅底盘移动模式")
+
+    def on_start_services(self, *, restart_host: bool = False):
+        if self.demo_mode:
+            self._set_local_event("演示模式：底层服务运行正常")
+            return
+        if self.busy_stack:
+            return
+        self.busy_stack = True
+        self._set_local_event(
+            "正在重启 Host、激光雷达与端侧控制栈（约 18 秒）..."
+            if restart_host
+            else "正在拉起本机 Host、激光雷达与端侧控制栈（约 15 秒）...",
+            22.0,
+        )
+
+        def worker():
+            start_sh = BASE_DIR / "start_onboard.sh"
+            cmd = ["bash", str(start_sh)] + (["--restart-host"] if restart_host else [])
+            rc = subprocess.run(cmd, check=False).returncode
+
+            def done():
+                self.busy_stack = False
+                self._set_local_event("底层服务已启动就绪！" if rc == 0 else f"服务启动异常 (rc={rc})", 6.0)
+
+            self.root.after(0, done)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _poll(self):
+        def fetch():
+            st = api_get("/status", timeout=0.6)
+            self.root.after(0, lambda: self._on_status(st))
+
+        threading.Thread(target=fetch, daemon=True).start()
+        self.root.after(280, self._poll)
+
+    def _on_status(self, st: dict | None):
+        self.status = st
+        if st is not None and "arms_enabled" in st:
+            self.arms_enabled = bool(st["arms_enabled"])
+        self._redraw()
+
+    def _animate(self):
+        self._pulse_phase = (self._pulse_phase + 0.35) % (2.0 * math.pi)
+        # 仅在需要呼吸灯动效或常规心跳时轻刷新（~4 FPS，CPU 极低）
+        self._redraw()
+        self.root.after(250, self._animate)
+
+    # ---------------- 矢量绘制原语 ----------------
+    def _rr(self, x1, y1, x2, y2, r=14, **kw):
+        pts = round_rect_points(x1, y1, x2, y2, r)
+        return self.canvas.create_polygon(pts, smooth=True, splinesteps=20, **kw)
+
+    def _register_btn(self, bid: str, x1: float, y1: float, x2: float, y2: float):
+        self._hitboxes.append((bid, x1, y1, x2, y2))
+
+    def _draw_pill(self, x1, y1, x2, y2, text, bg, border, fg, font_size=11, bold=True, dot_color=None):
+        r = (y2 - y1) / 2.0
+        self._rr(x1, y1, x2, y2, r=r, fill=bg, outline=border, width=1.2)
+        cx = (x1 + x2) / 2.0
+        cy = (y1 + y2) / 2.0
+        weight = "bold" if bold else "normal"
+        if dot_color:
+            dx = x1 + 14
+            self.canvas.create_oval(dx - 4, cy - 4, dx + 4, cy + 4, fill=dot_color, outline="")
+            self.canvas.create_text(
+                dx + 10, cy, text=text, fill=fg, anchor="w", font=(FONT_UI, font_size, weight)
+            )
+        else:
+            self.canvas.create_text(cx, cy, text=text, fill=fg, font=(FONT_UI, font_size, weight))
+
+    def _draw_progress_bar(self, x1, y1, x2, y2, ratio: float, fill_color: str, track="#17233a"):
+        r = (y2 - y1) / 2.0
+        self._rr(x1, y1, x2, y2, r=r, fill=track, outline="")
+        clamped = max(0.0, min(1.0, ratio))
+        fw = (x2 - x1) * clamped
+        if fw >= (y2 - y1):
+            self._rr(x1, y1, x1 + fw, y2, r=r, fill=fill_color, outline="")
+        elif fw > 2:
+            self.canvas.create_oval(x1, y1, x1 + (y2 - y1), y2, fill=fill_color, outline="")
+
+    def _draw_led_tag(self, x: float, y: float, label: str, ok: bool, warn: bool = False):
+        c = C_GREEN if ok else (C_AMBER if warn else C_RED)
+        self.canvas.create_oval(x, y - 4, x + 8, y + 4, fill=c, outline="")
+        self.canvas.create_text(
+            x + 13, y, text=label, fill=C_TEXT if ok else C_TEXT_SUB, anchor="w", font=(FONT_UI, 10)
+        )
+
+    # ---------------- 主绘制逻辑 ----------------
+    def _redraw(self):
+        cv = self.canvas
+        cv.delete("all")
+        self._hitboxes.clear()
+
+        W = max(960, self._w)
+        H = max(520, self._h)
+        st = self.status
+        pulse = 0.5 + 0.5 * math.sin(self._pulse_phase)
+
+        # 1. 深空背景网格纹理（低饱和度科技质感）
+        for gx in range(32, W, 48):
+            cv.create_line(gx, 0, gx, H, fill="#09101f", width=1)
+        for gy in range(32, H, 48):
+            cv.create_line(0, gy, W, gy, fill="#09101f", width=1)
+        # 顶部阵列装饰微光条
+        cv.create_rectangle(0, 0, W, 3, fill=self.self_color, outline="")
+
+        pad = 14
+        # ==========================================================
+        # BAND 1: 顶部状态栏 (y: 12 .. 66, h=54)
+        # ==========================================================
+        top_y1, top_y2 = 12, 66
+        self._rr(pad, top_y1, W - pad, top_y2, r=14, fill=C_CARD, outline=C_BORDER, width=1.2)
+
+        # 阵营徽章
+        badge_x1, badge_x2 = pad + 10, pad + 186
+        self._rr(badge_x1, top_y1 + 9, badge_x2, top_y2 - 9, r=10, fill=self.self_bg, outline=self.self_color, width=1.5)
+        cv.create_text(
+            (badge_x1 + badge_x2) / 2,
+            (top_y1 + top_y2) / 2,
+            text=f"⚔  {self.role_name}",
+            fill=self.self_color,
+            font=(FONT_UI, 13, "bold"),
+        )
+
+        # 主标题 + 运行模式副标
+        standalone = bool(st and st.get("standalone"))
+        cv.create_text(
+            badge_x2 + 16,
+            top_y1 + 20,
+            text="ALOHAMINI 端侧击剑博弈",
+            fill=C_TEXT,
+            anchor="w",
+            font=(FONT_UI, 15, "bold"),
+        )
+        cv.create_text(
+            badge_x2 + 16,
+            top_y1 + 41,
+            text=(
+                "PURE-LIDAR DUEL · 雷达自主博弈（一键同步起停 · 6层安全盾）"
+                if standalone
+                else "ONBOARD AUTONOMOUS DUEL · 零路由独立直连"
+            ),
+            fill=C_TEXT_DIM,
+            anchor="w",
+            font=(FONT_MONO, 9, "bold"),
+        )
+
+        # 右侧：全屏按钮 + 车距胶囊 + 状态胶囊
+        fs_x2 = W - pad - 10
+        fs_x1 = fs_x2 - 68
+        fs_pressed = self._pressed_id == "fullscreen"
+        self._draw_pill(
+            fs_x1, top_y1 + 11, fs_x2, top_y2 - 11,
+            "退出全屏" if self.fullscreen else "⛶ 全屏",
+            bg="#1e293b" if fs_pressed else "#132038",
+            border=C_BORDER_HI,
+            fg=C_TEXT_SUB,
+            font_size=10,
+        )
+        self._register_btn("fullscreen", fs_x1, top_y1 + 9, fs_x2, top_y2 - 9)
+
+        # 状态胶囊（无网模式显示雷达锁定状态，联机模式显示 Wi-Fi 直连）
+        wifi_x2 = fs_x1 - 10
+        wifi_x1 = wifi_x2 - 204
+        if st is None:
+            w_txt = "引擎离线 · 待拉起服务"
+            w_dot, w_fg, w_bg, w_bd = C_RED, "#fca5a5", "#311018", "#7f1d1d"
+        elif standalone:
+            if st.get("opp_detected"):
+                hits = int(st.get("opp_hits", 0))
+                w_txt = f"免联网 · 雷达锁敌({hits}点)"
+                w_dot = C_GREEN if pulse > 0.25 else "#86efac"
+                w_fg, w_bg, w_bd = "#86efac", "#062c1e", "#15803d"
+            else:
+                w_txt = "免联网 · 雷达搜寻中"
+                w_dot = C_AMBER if pulse > 0.4 else "#78350f"
+                w_fg, w_bg, w_bd = "#fcd34d", "#2d1d06", "#b45309"
+        elif st.get("peer_connected"):
+            ip_s = st.get("peer_ip") or self.cfg.get("DEFAULT_PEER_IP", "")
+            w_txt = f"直连在线 · {ip_s}"
+            w_dot = C_GREEN if pulse > 0.25 else "#86efac"
+            w_fg, w_bg, w_bd = "#86efac", "#062c1e", "#15803d"
+        else:
+            ip_s = st.get("peer_ip") or "搜索中"
+            w_txt = f"搜索对端 · {ip_s}"
+            w_dot = C_AMBER if pulse > 0.4 else "#78350f"
+            w_fg, w_bg, w_bd = "#fcd34d", "#2d1d06", "#b45309"
+
+        self._draw_pill(
+            wifi_x1, top_y1 + 11, wifi_x2, top_y2 - 11,
+            w_txt, bg=w_bg, border=w_bd, fg=w_fg, font_size=11, dot_color=w_dot,
+        )
+
+        # 车距胶囊
+        dist_m = st.get("dist_m") if st else None
+        dist_x2 = wifi_x1 - 10
+        dist_x1 = dist_x2 - 112
+        d_txt = f"车距 {dist_m:.2f}m" if isinstance(dist_m, (int, float)) else "车距 --"
+        d_fg = C_TEAM_A if isinstance(dist_m, (int, float)) else C_TEXT_DIM
+        self._draw_pill(
+            dist_x1, top_y1 + 11, dist_x2, top_y2 - 11,
+            d_txt, bg="#0b1528", border=C_BORDER, fg=d_fg, font_size=11,
+        )
+
+        # ==========================================================
+        # BAND 2: 中部三栏遥测与电竞比分板 (y: 78 .. 258, h=180)
+        # ==========================================================
+        mid_y1, mid_y2 = 78, 258
+        gap = 12
+        usable_w = W - pad * 2 - gap * 2
+        side_w = int(usable_w * 0.305)
+        center_w = usable_w - side_w * 2
+
+        lx1, lx2 = pad, pad + side_w
+        cx1, cx2 = lx2 + gap, lx2 + gap + center_w
+        rx1, rx2 = cx2 + gap, W - pad
+
+        self._draw_robot_card(
+            lx1, mid_y1, lx2, mid_y2,
+            title=f"本机 · {self.self_tag}",
+            accent=self.self_color,
+            accent_bg=self.self_bg,
+            online=(st is not None and bool(st.get("bridge_ok"))),
+            ready=(st is not None and bool(st.get("local_ready"))),
+            fit_pct=float(st.get("fit_pct", 0.0)) if st else 0.0,
+            volt=float(st.get("battery_v", 0.0)) if st else 0.0,
+            leds=[
+                ("桥接", bool(st and st.get("bridge_ok"))),
+                ("心跳", bool(st and st.get("duel_base_online"))),
+                ("使能", bool(st and st.get("motion_enabled"))),
+            ],
+            is_offline=(st is None),
+            is_peer=False,
+        )
+
+        self._draw_scoreboard_card(cx1, mid_y1, cx2, mid_y2, st, pulse)
+
+        if standalone:
+            self._draw_lidar_target_card(rx1, mid_y1, rx2, mid_y2, st)
+        else:
+            self._draw_robot_card(
+                rx1, mid_y1, rx2, mid_y2,
+                title=f"对手 · {self.peer_tag}",
+                accent=self.peer_color,
+                accent_bg=self.peer_bg,
+                online=(st is not None and bool(st.get("peer_connected"))),
+                ready=(st is not None and bool(st.get("peer_ready"))),
+                fit_pct=float(st.get("peer_fit_pct", 0.0)) if st else 0.0,
+                volt=float(st.get("peer_battery_v", 0.0)) if st else 0.0,
+                leds=[
+                    ("对端", bool(st and st.get("peer_connected"))),
+                    ("桥接", bool(st and st.get("peer_bridge_ok"))),
+                    ("心跳", bool(st and st.get("peer_duel_online"))),
+                ],
+                is_offline=(st is None or not st.get("peer_connected")),
+                is_peer=True,
+            )
+
+        # ==========================================================
+        # BAND 3: 超大高触感主控按钮区 (y: 270 .. H - 78)
+        # ==========================================================
+        dock_h = 56
+        btn_y1 = mid_y2 + 12
+        btn_y2 = H - dock_h - 20
+        split_w = int((W - pad * 2 - 14) * 0.57)
+        s_x1, s_x2 = pad, pad + split_w
+        e_x1, e_x2 = s_x2 + 14, W - pad
+
+        self._draw_start_button(s_x1, btn_y1, s_x2, btn_y2, st, pulse)
+        self._draw_estop_button(e_x1, btn_y1, e_x2, btn_y2, st, pulse)
+
+        # ==========================================================
+        # BAND 4: 底部功能控制坞 (y: H - 68 .. H - 12, h=56)
+        # ==========================================================
+        dy1, dy2 = H - dock_h - 10, H - 10
+        self._rr(pad, dy1, W - pad, dy2, r=14, fill=C_CARD, outline=C_BORDER, width=1.2)
+
+        # 按钮 1：自动重定位
+        b1_x1, b1_x2 = pad + 10, pad + 150
+        self._draw_dock_btn("reloc", b1_x1, dy1 + 9, b1_x2, dy2 - 9, "◎  自动重定位", "#0369a1", "#38bdf8")
+
+        # 按钮 2：拉起/自愈服务
+        b2_x1, b2_x2 = b1_x2 + 10, b1_x2 + 166
+        boot_txt = "↻  启动中..." if self.busy_stack else "↻  拉起/自愈服务"
+        self._draw_dock_btn("boot", b2_x1, dy1 + 9, b2_x2, dy2 - 9, boot_txt, "#26354d", "#64748b")
+
+        # 开关 3：iOS 风格滑动开关（双臂挥剑）
+        sw_x1 = b2_x2 + 16
+        sw_x2 = sw_x1 + 148
+        self._draw_arms_switch(sw_x1, dy1 + 9, sw_x2, dy2 - 9)
+
+        # 右侧：实时事件跑马灯胶囊
+        ev_x1 = sw_x2 + 14
+        ev_x2 = W - pad - 10
+        self._rr(ev_x1, dy1 + 9, ev_x2, dy2 - 9, r=10, fill="#070c17", outline="#162238", width=1)
+        ev_cy = (dy1 + dy2) / 2.0
+        cv.create_oval(ev_x1 + 12, ev_cy - 3.5, ev_x1 + 19, ev_cy + 3.5, fill=self.self_color, outline="")
+
+        now = time.monotonic()
+        if now < self.local_event_until:
+            ev_text = self.local_event
+        elif st and st.get("last_event"):
+            ev_text = st["last_event"]
+        else:
+            ev_text = self.local_event
+        max_chars = max(20, int((ev_x2 - ev_x1 - 36) / 12.5))
+        if len(ev_text) > max_chars:
+            ev_text = ev_text[: max_chars - 1] + "…"
+        cv.create_text(
+            ev_x1 + 26, ev_cy, text=ev_text, fill="#cbd5e1", anchor="w", font=(FONT_UI, 11)
+        )
+
+    def _draw_robot_card(
+        self, x1, y1, x2, y2, *,
+        title: str, accent: str, accent_bg: str,
+        online: bool, ready: bool, fit_pct: float, volt: float,
+        leds: list[tuple[str, bool]], is_offline: bool, is_peer: bool,
+    ):
+        cv = self.canvas
+        bd = accent if ready else C_BORDER
+        self._rr(x1, y1, x2, y2, r=16, fill=C_CARD, outline=bd, width=1.6 if ready else 1.2)
+        # 顶部精致色条
+        self._rr(x1 + 16, y1 + 1, x2 - 16, y1 + 5, r=2, fill=accent, outline="")
+
+        # 标题 + 状态徽章
+        cv.create_text(x1 + 16, y1 + 26, text=title, fill=accent, anchor="w", font=(FONT_UI, 14, "bold"))
+        if ready:
+            b_txt, b_bg, b_bd, b_fg = ("★ 已点开始" if is_peer else "✓ 已就绪"), "#052e16", C_GREEN, "#86efac"
+        elif is_offline:
+            b_txt, b_bg, b_bd, b_fg = "未连接", "#2b1016", C_RED, "#fca5a5"
+        else:
+            b_txt, b_bg, b_bd, b_fg = "在线待机", accent_bg, accent, accent
+        self._draw_pill(x2 - 102, y1 + 14, x2 - 12, y1 + 38, b_txt, b_bg, b_bd, b_fg, font_size=10)
+
+        # 定位拟合度行
+        cv.create_text(x1 + 16, y1 + 60, text="雷达定位拟合", fill=C_TEXT_SUB, anchor="w", font=(FONT_UI, 10))
+        fit_color = C_GREEN if fit_pct >= 85.0 else (C_AMBER if fit_pct >= 65.0 else C_RED)
+        fit_str = f"{fit_pct:.0f}%" if not is_offline else "--"
+        cv.create_text(
+            x2 - 16, y1 + 60, text=fit_str, fill=fit_color if not is_offline else C_TEXT_DIM,
+            anchor="e", font=(FONT_MONO, 15, "bold"),
+        )
+        self._draw_progress_bar(x1 + 16, y1 + 74, x2 - 16, y1 + 83, (fit_pct / 100.0) if not is_offline else 0.0, fit_color)
+
+        # 电池电压行
+        cv.create_text(x1 + 16, y1 + 106, text="电池电压", fill=C_TEXT_SUB, anchor="w", font=(FONT_UI, 10))
+        low_batt = (not is_offline) and 0.5 < volt < 11.2
+        v_color = C_RED if low_batt else (C_GREEN if volt >= 11.5 else C_AMBER)
+        v_str = f"{volt:.1f} V" + (" 低电" if low_batt else "") if (not is_offline and volt > 0.5) else "-- V"
+        cv.create_text(
+            x2 - 16, y1 + 106, text=v_str, fill=v_color if (not is_offline and volt > 0.5) else C_TEXT_DIM,
+            anchor="e", font=(FONT_MONO, 14, "bold"),
+        )
+        # 3S 锂电映射区间：10.5V (0%) -> 12.6V (100%)
+        v_ratio = (volt - 10.5) / (12.6 - 10.5) if (not is_offline and volt > 0.5) else 0.0
+        self._draw_progress_bar(x1 + 16, y1 + 120, x2 - 16, y1 + 129, v_ratio, v_color)
+
+        # 底部 3 颗系统 LED 指示灯
+        cv.create_line(x1 + 16, y1 + 144, x2 - 16, y1 + 144, fill="#182640", width=1)
+        step = (x2 - x1 - 32) / 3.0
+        for idx, (lbl, ok) in enumerate(leds):
+            self._draw_led_tag(x1 + 18 + idx * step, y1 + 161, lbl, ok)
+
+    def _draw_lidar_target_card(self, x1, y1, x2, y2, st: dict | None):
+        cv = self.canvas
+        opp_ok = bool(st and st.get("opp_detected"))
+        hits = int(st.get("opp_hits", 0)) if st else 0
+        vc = float(st.get("opp_v_close", 0.0)) if st else 0.0
+        dist = st.get("dist_m") if st else None
+        in_danger = opp_ok and (vc > 0.09 or (isinstance(dist, (int, float)) and dist < 1.10))
+
+        bd = C_ORANGE if in_danger else (self.peer_color if opp_ok else C_BORDER)
+        self._rr(x1, y1, x2, y2, r=16, fill=C_CARD, outline=bd, width=1.6 if opp_ok else 1.2)
+        self._rr(x1 + 16, y1 + 1, x2 - 16, y1 + 5, r=2, fill=self.peer_color, outline="")
+
+        cv.create_text(x1 + 16, y1 + 26, text="雷达目标追踪", fill=self.peer_color, anchor="w", font=(FONT_UI, 14, "bold"))
+        if in_danger:
+            b_txt, b_bg, b_bd, b_fg = "⚡ 逼近来袭", "#431407", C_ORANGE, "#fdba74"
+        elif opp_ok:
+            b_txt, b_bg, b_bd, b_fg = "◎ 已锁定", "#052e16", C_GREEN, "#86efac"
+        else:
+            b_txt, b_bg, b_bd, b_fg = "搜寻中", "#2d1d06", C_AMBER, "#fcd34d"
+        self._draw_pill(x2 - 98, y1 + 14, x2 - 12, y1 + 38, b_txt, b_bg, b_bd, b_fg, font_size=10)
+
+        # 激光回波点云强度
+        cv.create_text(x1 + 16, y1 + 60, text="目标激光回波", fill=C_TEXT_SUB, anchor="w", font=(FONT_UI, 10))
+        h_col = C_GREEN if hits >= 10 else (C_AMBER if hits >= 4 else C_TEXT_DIM)
+        cv.create_text(x2 - 16, y1 + 60, text=f"{hits} 点" if opp_ok else "--", fill=h_col, anchor="e", font=(FONT_MONO, 14, "bold"))
+        self._draw_progress_bar(x1 + 16, y1 + 74, x2 - 16, y1 + 83, min(1.0, hits / 25.0) if opp_ok else 0.0, h_col)
+
+        # 相对逼近速度
+        cv.create_text(x1 + 16, y1 + 106, text="对手逼近速度", fill=C_TEXT_SUB, anchor="w", font=(FONT_UI, 10))
+        v_col = C_ORANGE if vc > 0.09 else (C_CYAN if opp_ok else C_TEXT_DIM)
+        v_txt = f"{vc:+.2f} m/s" if opp_ok else "--"
+        cv.create_text(x2 - 16, y1 + 106, text=v_txt, fill=v_col, anchor="e", font=(FONT_MONO, 13, "bold"))
+        self._draw_progress_bar(x1 + 16, y1 + 120, x2 - 16, y1 + 129, min(1.0, max(0.0, (vc + 0.25) / 0.50)) if opp_ok else 0.0, v_col)
+
+        # 底部 3 颗无网安全保护 LED
+        cv.create_line(x1 + 16, y1 + 144, x2 - 16, y1 + 144, fill="#182640", width=1)
+        leds = [("锁敌", opp_ok), ("硬防撞", True), ("围栏", bool(st and st.get("duel_base_online")))]
+        step = (x2 - x1 - 32) / 3.0
+        for idx, (lbl, ok) in enumerate(leds):
+            self._draw_led_tag(x1 + 18 + idx * step, y1 + 161, lbl, ok)
+
+    def _draw_scoreboard_card(self, x1, y1, x2, y2, st: dict | None, pulse: float):
+        cv = self.canvas
+        phase = st.get("phase", "OFFLINE") if st else "OFFLINE"
+        p_zh, p_col, p_bg = PHASE_META.get(phase, (phase, C_TEXT_SUB, "#1e293b"))
+        if phase == "COUNTDOWN" and st:
+            p_zh = f"同步倒计时 {st.get('countdown_s', 0.0):.1f}s"
+
+        glow_bd = p_col if phase in ("FIGHTING", "COUNTDOWN", "ESTOP", "READY_WAIT") else C_BORDER_HI
+        self._rr(x1, y1, x2, y2, r=16, fill=C_CARD_ALT, outline=glow_bd, width=1.8 if phase in ("FIGHTING", "COUNTDOWN", "ESTOP") else 1.2)
+        self._rr(x1 + 24, y1 + 1, x2 - 24, y1 + 5, r=2, fill=p_col, outline="")
+
+        cx = (x1 + x2) / 2.0
+
+        # 顶部阶段状态胶囊（按实际渲染字体宽度自适应，防止不同 DPI 截断）
+        c_state = COMBAT_ZH.get(str(st.get("combat_state", "idle")).lower(), st.get("combat_state", "")) if st else ""
+        banner_txt = f"{p_zh} · {c_state}" if (phase == "FIGHTING" and c_state) else p_zh
+        b_meas = self._font_banner.measure(banner_txt)
+        bw = min(x2 - x1 - 24, max(156, b_meas + 44))
+        dot_c = p_col if (pulse > 0.35 or phase == "IDLE") else "#1e293b"
+        self._draw_pill(cx - bw / 2, y1 + 12, cx + bw / 2, y1 + 40, banner_txt, p_bg, p_col, p_col, font_size=12, dot_color=dot_c)
+
+        # 超大电竞比分数字（无网独立模式显示 进攻 : 盾挡 统计；联机模式显示 A : B 比分）
+        standalone = bool(st and st.get("standalone"))
+        sc = st.get("scores", {}) if st else {}
+        if standalone:
+            sa = int(st.get("sa_attack_count", 0)) if st else 0
+            sb = int(st.get("sa_block_count", 0)) if st else 0
+            l_name, l_sub, r_name, r_sub = "进攻", "ATTACK", "盾挡", "BLOCK"
+        else:
+            sa = int(sc.get("sword_a", 0))
+            sb = int(sc.get("shield_b", 0))
+            l_name, l_sub, r_name, r_sub = "A 车", "BLUE", "B 车", "VIOLET"
+        sy = y1 + 80
+
+        # 左侧标签与数字
+        cv.create_text(cx - 108, sy - 6, text=l_name, fill=C_TEAM_A, font=(FONT_UI, 13, "bold"))
+        cv.create_text(cx - 108, sy + 13, text=l_sub, fill="#38bdf8", font=(FONT_MONO, 8, "bold"))
+        cv.create_text(cx - 46, sy + 2, text=str(sa), fill=C_TEXT, font=(FONT_MONO, 36, "bold"))
+        cv.create_rectangle(cx - 64, sy + 25, cx - 28, sy + 28, fill=C_TEAM_A, outline="")
+
+        # 中央冒号
+        cv.create_text(cx, sy - 1, text=":", fill=C_TEXT_DIM, font=(FONT_MONO, 28, "bold"))
+
+        # 右侧数字与标签
+        cv.create_text(cx + 46, sy + 2, text=str(sb), fill=C_TEXT, font=(FONT_MONO, 36, "bold"))
+        cv.create_rectangle(cx + 28, sy + 25, cx + 64, sy + 28, fill=C_TEAM_B, outline="")
+        cv.create_text(cx + 108, sy - 6, text=r_name, fill=C_TEAM_B, font=(FONT_UI, 13, "bold"))
+        cv.create_text(cx + 108, sy + 13, text=r_sub, fill="#c084fc", font=(FONT_MONO, 8, "bold"))
+
+        # 回合分段进度胶囊（第 X / 8 回合）
+        clashes = int(st.get("clash_count", 0)) if st else 0
+        target = max(1, int(st.get("target_clashes", 8))) if st else 8
+        cv.create_text(
+            x1 + 18, y1 + 126,
+            text=f"交锋回合  {clashes} / {target}",
+            fill=C_TEXT_SUB, anchor="w", font=(FONT_UI, 10, "bold"),
+        )
+        pips_x1, pips_x2 = x1 + 136, x2 - 18
+        pip_gap = 5
+        pip_w = max(8.0, (pips_x2 - pips_x1 - pip_gap * (target - 1)) / target)
+        for i in range(target):
+            px1 = pips_x1 + i * (pip_w + pip_gap)
+            px2 = px1 + pip_w
+            filled = i < clashes
+            self._rr(
+                px1, y1 + 121, px2, y1 + 131, r=4,
+                fill=(C_CYAN if filled else "#162238"),
+                outline=(C_TEAM_A if filled else "#233554"),
+                width=1,
+            )
+
+        # 底部 1D 战术车距条（直观展示 A <-> B 交战距离）
+        dist = st.get("dist_m") if st else None
+        bar_x1, bar_x2 = x1 + 18, x2 - 18
+        bar_y = y1 + 151
+        self._rr(bar_x1, bar_y - 5, bar_x2, bar_y + 5, r=5, fill="#0b1324", outline="#1b2c4a", width=1)
+        # 黄金交锋甜区 (0.95m ~ 1.50m 映射在 0.6m ~ 2.4m 区间)
+        def _map_d(d_val: float) -> float:
+            ratio = max(0.0, min(1.0, (d_val - 0.6) / (2.4 - 0.6)))
+            return bar_x1 + ratio * (bar_x2 - bar_x1)
+
+        zx1, zx2 = _map_d(0.95), _map_d(1.25)
+        self._rr(zx1, bar_y - 4, zx2, bar_y + 4, r=4, fill="#0c3a2d", outline="")
+        if isinstance(dist, (int, float)):
+            mx = _map_d(dist)
+            mc = C_GREEN if 0.95 <= dist <= 1.25 else (C_RED if dist < 0.90 else C_AMBER)
+            cv.create_oval(mx - 6, bar_y - 6, mx + 6, bar_y + 6, fill=mc, outline=C_TEXT, width=1.5)
+        cv.create_text(bar_x1 + 2, bar_y + 13, text="近距 0.6m", fill=C_TEXT_DIM, anchor="w", font=(FONT_UI, 8))
+        cv.create_text((zx1 + zx2) / 2, bar_y + 13, text="交锋区", fill="#34d399", font=(FONT_UI, 8, "bold"))
+        cv.create_text(bar_x2 - 2, bar_y + 13, text="远距 2.4m", fill=C_TEXT_DIM, anchor="e", font=(FONT_UI, 8))
+
+    def _draw_start_button(self, x1, y1, x2, y2, st: dict | None, pulse: float):
+        cv = self.canvas
+        pressed = self._pressed_id == "start"
+        dy = 3 if pressed else 0
+
+        if st is None:
+            fill, hi, bd = (C_BLUE_DEEP, "#60a5fa", "#93c5fd")
+            icon, headline = "⚡", "一键拉起底层服务"
+            sub = "自动启动 Host + 激光雷达 + 端侧控制栈"
+        elif not st.get("bridge_ok", False):
+            fill, hi, bd = (C_BLUE_DEEP, "#60a5fa", "#93c5fd")
+            icon, headline = "↻", "硬件桥接离线 · 点我一键自愈"
+            sub = "检测到 Host 断开（或低电保护），点击自动重启恢复"
+        else:
+            phase = st.get("phase", "IDLE")
+            p_ready = bool(st.get("peer_ready"))
+            sc = st.get("scores", {})
+            if phase == "READY_WAIT":
+                fill, hi, bd = (C_AMBER_DEEP, "#fbbf24", "#fde68a")
+                icon, headline = "⏳", "本机已就绪 · 等待对手"
+                sub = "等待对方点击「开始博弈」 · 再次点击可取消"
+            elif phase == "LOCALIZING":
+                fill, hi, bd = (C_AMBER_DEEP, "#fbbf24", "#fde68a")
+                icon, headline = "◎", "正在 360° 全图重定位..."
+                sub = "请保持两车静止约 2 秒 · 点击可取消"
+            elif phase == "COUNTDOWN":
+                cd = float(st.get("countdown_s", 0.0))
+                fill, hi, bd = (C_ORANGE_DEEP, "#fb923c", "#fed7aa")
+                icon, headline = "⏱", f"同步开战倒计时  {cd:.1f}s"
+                sub = "请退至围栏外安全区 · 点击可取消倒计时"
+            elif phase in ("ARMING", "RAISING", "FIGHTING", "STOWING"):
+                fill, hi, bd = (C_CYAN_DEEP, "#38bdf8", "#7dd3fc")
+                if st.get("standalone"):
+                    icon, headline = "⚔", f"无网自主激战 · 第 {st.get('clash_count', 0)}/{st.get('target_clashes', 8)} 回合"
+                    sub = "纯激光雷达实时锁敌与举盾防反中 · 点击亦可急停"
+                else:
+                    icon, headline = "⚔", f"博弈进行中   A {sc.get('sword_a', 0)} : {sc.get('shield_b', 0)} B"
+                    sub = "双车自主交锋中 · 点击此按钮亦可立即急停"
+            else:
+                fill, hi, bd = (C_GREEN_DEEP, "#34d399", "#6ee7b7")
+                if st.get("standalone"):
+                    icon, headline = "▶", "一键双车同步开战"
+                    sub = "点任意一屏即可双车 3 秒同步开战 · 任意一停双车秒停"
+                else:
+                    icon, headline = "▶", "开始击剑博弈"
+                    sub = (
+                        "★ 对手已就绪！点击立刻进入 3 秒同步倒计时"
+                        if p_ready
+                        else "点击准备，两台机器都点击后 3 秒同步开战"
+                    )
+
+        if pressed:
+            fill = "#0f172a"
+
+        # 底部立体投影
+        self._rr(x1, y1 + 5, x2, y2 + 4, r=22, fill="#02050c", outline="")
+        # 按钮主体
+        self._rr(x1, y1 + dy, x2, y2 + dy, r=22, fill=fill, outline=bd, width=2.2 if (not pressed and pulse > 0.5) else 1.5)
+        # 顶部高光玻璃带
+        self._rr(x1 + 14, y1 + dy + 6, x2 - 14, y1 + dy + 16, r=5, fill=hi, outline="")
+
+        cx = (x1 + x2) / 2.0
+        cy = (y1 + y2) / 2.0 + dy
+
+        cv.create_text(cx, cy - 16, text=f"{icon}  {headline}", fill=C_TEXT, font=(FONT_UI, 25, "bold"))
+        # 子说明深色半透底条（动态测宽确保任意字体不截断）
+        s_meas = self._font_sub.measure(sub)
+        sub_w = min(x2 - x1 - 36, max(280, s_meas + 36))
+        self._rr(cx - sub_w / 2, cy + 20, cx + sub_w / 2, cy + 50, r=12, fill="#06121f", outline="")
+        cv.create_text(cx, cy + 35, text=sub, fill="#e2e8f0", font=(FONT_UI, 11, "bold"))
+
+        self._register_btn("start", x1, y1, x2, y2)
+
+    def _draw_estop_button(self, x1, y1, x2, y2, st: dict | None, pulse: float):
+        cv = self.canvas
+        pressed = self._pressed_id == "estop"
+        is_estop = bool(st and st.get("phase") == "ESTOP")
+        dy = 3 if pressed else 0
+
+        fill = C_RED_DARK if pressed else ("#b91c1c" if (is_estop and pulse < 0.5) else C_RED_DEEP)
+        bd = "#fecaca" if (is_estop and pulse > 0.5) else "#f87171"
+
+        # 立体阴影
+        self._rr(x1, y1 + 5, x2, y2 + 4, r=22, fill="#02050c", outline="")
+        # 主体
+        self._rr(x1, y1 + dy, x2, y2 + dy, r=22, fill=fill, outline=bd, width=2.6 if is_estop else 2.0)
+        # 工业四角安全瞄准框线
+        m, L = 16, 18
+        for (px, py, sx, sy) in [
+            (x1 + m, y1 + dy + m, 1, 1),
+            (x2 - m, y1 + dy + m, -1, 1),
+            (x1 + m, y2 + dy - m, 1, -1),
+            (x2 - m, y2 + dy - m, -1, -1),
+        ]:
+            cv.create_line(px, py, px + sx * L, py, fill="#fca5a5", width=2.5)
+            cv.create_line(px, py, px, py + sy * L, fill="#fca5a5", width=2.5)
+
+        cx = (x1 + x2) / 2.0
+        cy = (y1 + y2) / 2.0 + dy
+        cv.create_text(cx, cy - 24, text="■  紧急停止", fill=C_TEXT, font=(FONT_UI, 28, "bold"))
+        cv.create_text(cx, cy + 12, text="E - S T O P", fill="#fecaca", font=(FONT_MONO, 16, "bold"))
+        cv.create_text(cx, cy + 42, text="任意一屏按下，双车毫秒级瞬停", fill="#fee2e2", font=(FONT_UI, 11))
+
+        self._register_btn("estop", x1, y1, x2, y2)
+
+    def _draw_dock_btn(self, bid: str, x1, y1, x2, y2, label: str, bg: str, border: str):
+        pressed = self._pressed_id == bid
+        self._rr(
+            x1, y1 + (1 if pressed else 0), x2, y2 + (1 if pressed else 0),
+            r=10, fill="#0f172a" if pressed else bg, outline=border, width=1.2,
+        )
+        self.canvas.create_text(
+            (x1 + x2) / 2, (y1 + y2) / 2 + (1 if pressed else 0),
+            text=label, fill=C_TEXT, font=(FONT_UI, 12, "bold"),
+        )
+        self._register_btn(bid, x1, y1, x2, y2)
+
+    def _draw_arms_switch(self, x1, y1, x2, y2):
+        cv = self.canvas
+        cy = (y1 + y2) / 2.0
+        on = self.arms_enabled
+        # 外框背景胶囊
+        self._rr(x1, y1, x2, y2, r=10, fill="#0b1526", outline=C_BORDER_HI if on else C_BORDER, width=1.1)
+        # 滑动轨道
+        tx1, tx2 = x1 + 10, x1 + 54
+        ty1, ty2 = cy - 11, cy + 11
+        self._rr(tx1, ty1, tx2, ty2, r=11, fill=C_GREEN_DEEP if on else "#334155", outline="")
+        # 白色圆滑块
+        kx = tx2 - 11 if on else tx1 + 11
+        cv.create_oval(kx - 8.5, cy - 8.5, kx + 8.5, cy + 8.5, fill=C_TEXT, outline="")
+        cv.create_text(
+            tx2 + 10, cy,
+            text="双臂挥剑" if on else "仅底盘",
+            fill=C_TEXT if on else C_TEXT_SUB,
+            anchor="w",
+            font=(FONT_UI, 12, "bold"),
+        )
+        self._register_btn("arms", x1, y1, x2, y2)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="AlohaMini 端侧击剑博弈触屏面板")
+    parser.add_argument("--demo", choices=["idle", "fighting", "countdown", "estop", "offline"], default=None)
+    parser.add_argument("--role", choices=["sword_a", "shield_b"], default=None)
+    args = parser.parse_args()
+
+    cfg = load_config()
+    if args.role == "sword_a":
+        cfg["ROBOT_ID"] = "sword_a"
+        cfg["ROLE_NAME"] = "A 车·右手剑"
+    elif args.role == "shield_b":
+        cfg["ROBOT_ID"] = "shield_b"
+        cfg["ROLE_NAME"] = "B 车·右手剑"
+
+    root = tk.Tk()
+    DuelPanelApp(root, cfg, demo_mode=args.demo)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

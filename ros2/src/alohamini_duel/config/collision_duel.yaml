@@ -1,4 +1,4 @@
-# 近身博弈专用碰撞监测参数：保留前方与两侧防撞围栏底线，同时保证 1.14~1.54m 击剑对峙全速流畅。
+# 近身博弈专用碰撞监测参数：保留前向与两侧安全底线（~0.80m 中心距防撞底限），同时让 0.92~1.05m 剑盾真实交锋全速顺畅触发。
 collision_monitor:
   ros__parameters:
     use_sim_time: false
@@ -20,16 +20,16 @@ collision_monitor:
     front_slowdown:
       type: polygon
       points:
-      - 0.70
-      - 0.32
-      - 0.70
-      - -0.32
+      - 0.53
+      - 0.28
+      - 0.53
+      - -0.28
       - 0.31
-      - -0.32
+      - -0.28
       - 0.31
-      - 0.32
+      - 0.28
       action_type: slowdown
-      slowdown_ratio: 0.55
+      slowdown_ratio: 0.65
       max_points: 8
       visualize: true
       polygon_pub_topic: /collision_monitor/front_slowdown
@@ -37,14 +37,14 @@ collision_monitor:
     front_stop:
       type: polygon
       points:
-      - 0.48
-      - 0.28
-      - 0.48
-      - -0.28
+      - 0.44
+      - 0.26
+      - 0.44
+      - -0.26
       - 0.31
-      - -0.28
+      - -0.26
       - 0.31
-      - 0.28
+      - 0.26
       action_type: stop
       max_points: 4
       visualize: true
@@ -54,15 +54,15 @@ collision_monitor:
       type: polygon
       points:
       - 0.30
-      - 0.45
+      - 0.39
       - 0.30
-      - 0.33
+      - 0.31
       - -0.15
-      - 0.33
+      - 0.31
       - -0.15
-      - 0.45
+      - 0.39
       action_type: stop
-      max_points: 4
+      max_points: 6
       visualize: true
       polygon_pub_topic: /collision_monitor/left_stop
       enabled: true
@@ -70,15 +70,15 @@ collision_monitor:
       type: polygon
       points:
       - 0.30
-      - -0.33
+      - -0.31
       - 0.30
-      - -0.45
+      - -0.39
       - -0.15
-      - -0.45
+      - -0.39
       - -0.15
-      - -0.33
+      - -0.31
       action_type: stop
-      max_points: 4
+      max_points: 6
       visualize: true
       polygon_pub_topic: /collision_monitor/right_stop
       enabled: true

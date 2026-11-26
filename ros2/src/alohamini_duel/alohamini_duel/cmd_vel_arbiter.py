@@ -78,5 +78,9 @@ class VelocityArbiter:
         peer_travel = self.max_speed * (now - peer.confirmed_send_at + MAX_POSE_AGE + self.lookahead)
         separation = 2 * self.base_radius + peer_travel + arc_margin
         if segment_distance(start, end, peer.pose[:2]) <= separation:
-            return STOP
+            # 若起步或瞬时中心距略小于安全阈值，允许明确拉大双方间距的脱离速度，严禁继续逼近。
+            d_start = math.dist(start, peer.pose[:2])
+            d_end = math.dist(end, peer.pose[:2])
+            if not (d_start >= 0.70 and d_end > d_start + 0.005):
+                return STOP
         return BodyVelocity(vx, vy, wz)

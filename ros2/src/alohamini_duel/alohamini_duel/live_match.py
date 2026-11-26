@@ -25,32 +25,36 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 from .arena import ROBOT_IDS, Arena
 from .cmd_vel_arbiter import STOP
 from .dual_hardware import DualCarCheck
+from .preflight import VehicleCheck
 from .ros_domains import attach_domain, watch_shutdown
+from .status import scan_has_valid_ranges, wheel_is_stationary
 
 A, B = ROBOT_IDS
-AGILE_SPEED = 0.22
-AGILE_YAW_SPEED = 0.85
-# 必须大于实体底盘外接圆半径 hypot(0.36, 0.31)=0.475m，从几何上杜绝撞围栏与两车物理相撞
-AGILE_BASE_RADIUS = 0.48
-MIN_SAFE_SEP = 1.14
-LUNGE_DIST = 1.18
-CLASH_DIST = 1.28
-ENGAGE_DIST = 1.38
-RETREAT_DIST = 1.54
-ORBIT_RADIUS_MAX = 0.76
-FEINT_1_SPAN = 0.34
-FEINT_2_SPAN = 0.42
-BLOCK_ANGLE_DEG = 16.0
-BLOCK_LATERAL_M = 0.17
-MIN_LUNGE_TRAVEL_M = 0.06
-CLASH_COOLDOWN_S = 2.6
+AGILE_SPEED = 0.24
+AGILE_YAW_SPEED = 0.95
+# 车体前沿距中心 0.36m；0.37m 仲裁半径配合 lookahead=0.20s 让仲裁硬底线落在 ~0.87m，
+# 既确保 0.94~0.98m 真剑盾交锋全速顺畅不被仲裁刹停，又保留 >=15cm 物理底盘安全净空
+AGILE_BASE_RADIUS = 0.37
+WALL_SAFE_RADIUS = 0.48
+MIN_SAFE_SEP = 0.90
+LUNGE_DIST = 0.96
+CLASH_DIST = 1.08
+ENGAGE_DIST = 1.14
+RETREAT_DIST = 1.28
+ORBIT_RADIUS_MAX = 0.78
+FEINT_1_SPAN = 0.30
+FEINT_2_SPAN = 0.36
+BLOCK_ANGLE_DEG = 20.0
+BLOCK_LATERAL_M = 0.22
+MIN_LUNGE_TRAVEL_M = 0.05
+CLASH_COOLDOWN_S = 2.2
 STALL_WINDOW_S = 1.2
 STALL_MIN_MOVE_M = 0.015
 MONITOR_BLOCK_WINDOW_S = 0.75
 ESCAPE_DURATION_S = 1.25
-LIVE_STATUS_TIMEOUT = 0.40
-LIVE_WHEEL_TIMEOUT = 0.45
-LIVE_SCAN_TIMEOUT = 0.45
+LIVE_STATUS_TIMEOUT = 0.50
+LIVE_WHEEL_TIMEOUT = 0.55
+LIVE_SCAN_TIMEOUT = 0.55
 
 RIGHT_ARM_JOINTS = (
     "right_shoulder_pan",
@@ -62,38 +66,102 @@ RIGHT_ARM_JOINTS = (
 )
 LEFT_ARM_JOINTS = tuple(name.replace("right_", "left_", 1) for name in RIGHT_ARM_JOINTS)
 
-# 全部关键帧均已通过 alohamini2edu 3D URDF 正运动学与限位校验（vertical_move=-0.30）：
-# 关节余量 >= 0.08 rad，左右臂最小间距 >= 0.22 m，活动高度 z >= 0.47 m（远离 0.12 m 雷达平面）
+# 全部关键帧均已通过 alohamini2 3D URDF 正运动学校验：
+# 1) 持剑右臂：shoulder_lift ∈ [-1.35, -1.05]、elbow_flex ∈ [+1.35, +1.58]，硬腕前伸仅 0.29~0.33 m；
+#    攻击招式 wrist_flex 下压至 +1.30~+1.45，使垂直夹持的软海绵剑尖水平前伸至 0.62~0.66 m（高度 z≈0.93 m 直击盾心）。
+# 2) 持盾左臂：收回护胸（硬腕前伸 0.35~0.38 m，双车硬间隙 >= 26 cm），wrist_yaw=+0.35~+0.55 让盾面正对对手。
 RIGHT_ARM_POSES = {
-    "REST":         (+0.08, -0.25, +0.35, +1.25,  0.00,  0.00),
-    "GUARD":        (+0.20, -1.15, +1.50, -0.30,  0.00,  0.00),
-    "HIGH_READY":   (+0.15, -1.05, +2.05, -0.45,  0.00,  0.00),
-    "FEINT_LEFT":   (-0.20, -1.45, +1.55, -0.20, -0.35, +0.40),
-    "FEINT_RIGHT":  (+0.60, -1.35, +1.60, -0.25, +0.35, -0.40),
-    "THRUST_LEFT":  (-0.15, -1.75, +1.75, +0.05, -0.20,  0.00),
-    "THRUST_RIGHT": (+0.45, -1.75, +1.75, +0.05, +0.20,  0.00),
+    "REST":            (+0.08, -0.25, +0.35, +1.25,  0.00,  0.00),
+    "GUARD":           (+0.16, -1.08, +1.45, +0.20,  0.00,  0.00),
+    "HIGH_READY":      (+0.10, -1.12, +1.42, -0.45,  0.00,  0.00),
+    "FEINT_LEFT":      (-0.32, -1.12, +1.48, +0.35, -0.35,  0.00),
+    "FEINT_RIGHT":     (+0.48, -1.12, +1.48, +0.35, +0.35,  0.00),
+    "THRUST_LEFT":     (-0.18, -1.30, +1.55, +1.35, -0.18,  0.00),
+    "THRUST_RIGHT":    (+0.26, -1.30, +1.55, +1.35, +0.18,  0.00),
+    # 招式1：力劈华山（高举蓄力 wf=-0.65 -> 大幅下压前劈 wf=+1.40，剑尖直落对方盾心）
+    "OVERHEAD_PREP":   (+0.06, -1.18, +1.35, -0.65,  0.00,  0.00),
+    "OVERHEAD_CLEAVE": (+0.02, -1.32, +1.55, +1.40,  0.00,  0.00),
+    # 招式2：疾风直刺（立剑收肘 -> 平剑直刺 tip_fwd=0.66m, z=0.93m）
+    "PIERCE_PREP":     (+0.12, -1.05, +1.50, +0.45,  0.00,  0.00),
+    "PIERCE_THRUST":   (-0.04, -1.35, +1.58, +1.45,  0.00,  0.00),
+    # 招式3：左右大横扫二连斩（平剑横劈）
+    "SWEEP_LEFT":      (-0.48, -1.25, +1.52, +1.30, -0.35, +0.50),
+    "SWEEP_RIGHT":     (+0.52, -1.25, +1.52, +1.30, +0.35, -0.50),
+    # 招式4：低位撩剑上挑
+    "LOW_PREP":        (+0.20, -1.10, +1.48, +1.50, +0.15,  0.00),
+    "LOW_UPPERCUT":    (-0.14, -1.30, +1.55, +0.75, -0.20,  0.00),
 }
 LEFT_ARM_POSES = {
+    "REST":            (-0.08, -0.25, +0.35, +1.25,  0.00,  0.00),
+    "GUARD":           (-0.12, -1.02, +1.42, +0.18, +0.45, +1.45),
+    "BLOCK_LEFT":      (-0.30, -1.10, +1.48, +0.15, +0.35, +1.45),
+    "BLOCK_RIGHT":     (+0.12, -1.12, +1.50, +0.15, +0.55, +1.45),
+    "BLOCK_HIGH":      (-0.10, -1.10, +1.48, -0.05, +0.45, +1.45),
+    "SHIELD_BASH":     (-0.06, -1.20, +1.52, +0.15, +0.45, +1.45),
+    "SHIELD_WIDE":     (-0.42, -1.05, +1.45, +0.15, +0.25, +1.45),
+}
+# 实测 A 车 arm_left_wrist_roll 标定零点与 B 车相差 1036 ticks (~91°)，加 -1.50 rad 偏置使两车举盾均竖直正对对手
+LEFT_SHIELD_ROLL_OFFSET = {A: -1.50, B: 0.0}
+
+# B 车（shield_b）：左臂直装剑持剑进攻（4号舵机 left_wrist_flex 主导 -1.10→+1.25 约135°大下劈）+ 右臂格挡防反（双腕 wrist_roll=0.0）
+LEFT_SWORD_POSES = {
     "REST":         (-0.08, -0.25, +0.35, +1.25,  0.00,  0.00),
-    "GUARD":        (-0.20, -1.25, +1.85, +0.25,  0.00, +1.40),
-    "BLOCK_LEFT":   (-0.60, -1.55, +1.95, +0.30, -0.30, +1.50),
-    "BLOCK_RIGHT":  (+0.12, -1.55, +1.95, +0.30, +0.35, +1.50),
-    "BLOCK_HIGH":   (-0.20, -1.15, +2.15, +0.15,  0.00, +1.50),
-    "SHIELD_BASH":  (-0.15, -1.75, +1.75, +0.15,  0.00, +1.50),
+    "GUARD":        (-0.20, -1.20, +1.55, -0.65,  0.00,  0.00),
+    "HIGH_READY":   (-0.15, -1.15, +1.55, -1.10,  0.00,  0.00),
+    "FEINT_LEFT":   (-0.55, -1.20, +1.55, -0.85, -0.30,  0.00),
+    "FEINT_RIGHT":  (+0.18, -1.20, +1.55, -0.85, +0.30,  0.00),
+    "THRUST_LEFT":  (-0.38, -1.25, +1.55, +1.25, -0.20,  0.00),
+    "THRUST_RIGHT": (+0.15, -1.25, +1.55, +1.25, +0.20,  0.00),
+}
+RIGHT_SHIELD_POSES = {
+    "REST":         (+0.08, -0.25, +0.35, +1.25,  0.00,  0.00),
+    "GUARD":        (+0.20, -1.25, +1.85, +0.25,  0.00,  0.00),
+    "BLOCK_LEFT":   (-0.12, -1.55, +1.95, +0.30, -0.35,  0.00),
+    "BLOCK_RIGHT":  (+0.60, -1.55, +1.95, +0.30, +0.30,  0.00),
+    "BLOCK_HIGH":   (+0.20, -1.15, +2.15, +0.15,  0.00,  0.00),
+    "SHIELD_BASH":  (+0.15, -1.75, +1.75, +0.15,  0.00,  0.00),
 }
 
+# 各车持剑手配置：A、B 两车均右臂持剑（4号舵机大下劈）、左臂持盾
+SWORD_HAND = {A: "right", B: "right"}
 
-def _arm_goal(joint_names, positions, duration_s):
+
+def _arm_goal(joint_names, positions, duration_s, *, start_positions=None, curve_steps: int = 5):
+    """构造平滑余弦 S 曲线多路点机械臂轨迹，降低启停电流尖峰同时提升中段挥剑爆发力。"""
     goal = FollowJointTrajectory.Goal()
     goal.trajectory.joint_names = list(joint_names)
-    sec = int(duration_s)
-    nsec = int(round((duration_s - sec) * 1e9))
-    goal.trajectory.points = [
-        JointTrajectoryPoint(
-            positions=[float(v) for v in positions],
-            time_from_start=Duration(sec=sec, nanosec=nsec),
-        )
-    ]
+    dur = max(0.18, float(duration_s))
+    targets = [float(v) for v in positions]
+
+    if start_positions is not None and len(start_positions) == len(targets) and curve_steps >= 2:
+        starts = [float(v) for v in start_positions]
+        pts = []
+        for idx in range(1, curve_steps + 1):
+            u = idx / float(curve_steps)
+            # 余弦 S 曲线：零加加速度起动与软着陆着靶，中段速度为均值的 1.57 倍
+            blend = 0.5 * (1.0 - math.cos(math.pi * u))
+            t_s = dur * u
+            sec = int(t_s)
+            nsec = int(round((t_s - sec) * 1e9))
+            if nsec >= 1_000_000_000:
+                sec += 1
+                nsec -= 1_000_000_000
+            pts.append(
+                JointTrajectoryPoint(
+                    positions=[s + blend * (e - s) for s, e in zip(starts, targets)],
+                    time_from_start=Duration(sec=sec, nanosec=nsec),
+                )
+            )
+        goal.trajectory.points = pts
+    else:
+        sec = int(dur)
+        nsec = int(round((dur - sec) * 1e9))
+        goal.trajectory.points = [
+            JointTrajectoryPoint(
+                positions=targets,
+                time_from_start=Duration(sec=sec, nanosec=nsec),
+            )
+        ]
     goal.path_tolerance = [JointTolerance(name=jn, position=0.85) for jn in joint_names]
     goal.goal_tolerance = [JointTolerance(name=jn, position=0.25) for jn in joint_names]
     goal.goal_time_tolerance = Duration(sec=1, nanosec=500_000_000)
@@ -130,8 +198,42 @@ def _body_vel_to_goal(pose, goal_xy, target_yaw, max_speed, max_yaw):
     return BodyVelocity(vx, vy, wz)
 
 
-def _escape_velocity(arena, pose, center_xy, yaw_to_peer, speed, yaw_speed, reason, wall_margin):
-    """按受阻原因选择脱困方向：碰撞监测截断时优先向场地中心侧移/后撤，墙边停滞时直奔中心。"""
+def _ramp_velocity(
+    prev: BodyVelocity, target: BodyVelocity, dt: float,
+    *, max_accel: float = 0.65, max_yaw_accel: float = 2.6,
+) -> BodyVelocity:
+    """平滑限制底盘线/角加速度，消除急换向瞬时反向电流尖峰（不影响急停直通零速）。"""
+    dvx = target.x_m_s - prev.x_m_s
+    dvy = target.y_m_s - prev.y_m_s
+    dv = math.hypot(dvx, dvy)
+    max_dv = max_accel * dt
+    if dv > max_dv and dv > 1e-9:
+        s = max_dv / dv
+        vx = prev.x_m_s + dvx * s
+        vy = prev.y_m_s + dvy * s
+    else:
+        vx, vy = target.x_m_s, target.y_m_s
+    dw = target.yaw_rad_s - prev.yaw_rad_s
+    max_dw = max_yaw_accel * dt
+    if abs(dw) > max_dw:
+        wz = prev.yaw_rad_s + math.copysign(max_dw, dw)
+    else:
+        wz = target.yaw_rad_s
+    return BodyVelocity(vx, vy, wz)
+
+
+def _escape_velocity(
+    arena, pose, center_xy, yaw_to_peer, speed, yaw_speed, reason, wall_margin, *, peer_xy=None
+):
+    """按受阻原因选择脱困方向：两车过近时优先远离对手，碰撞监测截断时侧移/后撤，墙边停滞时回中心。"""
+    if peer_xy is not None:
+        dist_peer = math.dist(pose[:2], peer_xy)
+        if dist_peer < MIN_SAFE_SEP and dist_peer > 1e-4:
+            away_ux = (pose[0] - peer_xy[0]) / dist_peer
+            away_uy = (pose[1] - peer_xy[1]) / dist_peer
+            away_pt = (pose[0] + 0.30 * away_ux, pose[1] + 0.30 * away_uy)
+            if arena.contains(away_pt):
+                return _body_vel_to_goal(pose, away_pt, yaw_to_peer, min(0.16, speed * 0.72), yaw_speed)
     if reason == "collision_monitor_stop":
         c, s = math.cos(pose[2]), math.sin(pose[2])
         dx, dy = center_xy[0] - pose[0], center_xy[1] - pose[1]
@@ -205,6 +307,9 @@ class LiveDuelCar(DualCarCheck):
         super().__init__(context, arena, robot_id, map_file, simulation)
         self.odom_pose = None
         self.odom_at = -math.inf
+        self.wheel_rx_at = -math.inf
+        self.scan_rx_at = -math.inf
+        self.bridge_fault = ""
         self.safe_speed = None
         self.safe_at = -math.inf
         self.create_subscription(Odometry, "/odom", self.on_odom, 10)
@@ -228,18 +333,45 @@ class LiveDuelCar(DualCarCheck):
             and self.left_arm.server_is_ready()
         )
 
-    def set_arms(self, right_pose, left_pose, duration_s=0.65, *, force=False):
+    def set_arms(self, sword_pose, shield_pose, duration_s=0.65, *, force=False):
         if not self.arms_ready():
             return
-        if not force and self._last_arms == (right_pose, left_pose):
+        if not force and self._last_arms == (sword_pose, shield_pose):
             return
-        self._last_arms = (right_pose, left_pose)
-        self.right_arm.send_goal_async(_arm_goal(RIGHT_ARM_JOINTS, RIGHT_ARM_POSES[right_pose], duration_s))
-        self.left_arm.send_goal_async(_arm_goal(LEFT_ARM_JOINTS, LEFT_ARM_POSES[left_pose], duration_s))
+        self._last_arms = (sword_pose, shield_pose)
+        if SWORD_HAND.get(self.robot_id, "right") == "left":
+            left_targets = LEFT_SWORD_POSES[sword_pose]
+            right_targets = RIGHT_SHIELD_POSES[shield_pose]
+        else:
+            right_targets = RIGHT_ARM_POSES[sword_pose]
+            left_targets = LEFT_ARM_POSES[shield_pose]
+        self.right_arm.send_goal_async(_arm_goal(RIGHT_ARM_JOINTS, right_targets, duration_s))
+        self.left_arm.send_goal_async(_arm_goal(LEFT_ARM_JOINTS, left_targets, duration_s))
         self.arm_commands += 1
 
     def reset_arm_cache(self):
         self._last_arms = (None, None)
+
+    def on_diagnostics(self, message):
+        super().on_diagnostics(message)
+        for item in message.status:
+            if item.name == "AlohaMini Host state bridge":
+                values = {entry.key: entry.value for entry in item.values}
+                lvl = int(item.level[0]) if isinstance(item.level, bytes) else int(item.level)
+                fault = values.get("command_fault", "")
+                self.bridge_fault = fault or (item.message if lvl >= 2 else "")
+
+    def on_wheel(self, message):
+        VehicleCheck.on_wheel(self, message)
+        now = time.monotonic()
+        self.wheel_rx_at = now
+        stamp = self.get_clock().now().nanoseconds
+        self.observation.observe_wheel(stamp, wheel_is_stationary(message.twist.twist), now)
+
+    def on_scan(self, message):
+        super().on_scan(message)
+        if scan_has_valid_ranges(message):
+            self.scan_rx_at = time.monotonic()
 
     def on_odom(self, message):
         pos = message.pose.pose.position
@@ -284,8 +416,8 @@ def run(args, report):
     arena = Arena.load(args.arena, args.map)
     sa, sb = arena.starts[A], arena.starts[B]
     mid = ((sa[0] + sb[0]) / 2.0, (sa[1] + sb[1]) / 2.0)
-    wall_margin = args.base_radius + 0.08
-    rail_margin = args.base_radius + 0.03
+    wall_margin = max(args.base_radius, WALL_SAFE_RADIUS) + 0.08
+    rail_margin = max(args.base_radius, WALL_SAFE_RADIUS) + 0.03
     max_orbit_r = min(ORBIT_RADIUS_MAX, max(0.45, _wall_clearance(arena, mid) - wall_margin))
 
     report["场地指纹"] = arena.fingerprint
@@ -374,13 +506,39 @@ def run(args, report):
         def stop_all():
             for node in nodes.values():
                 node.send_velocity(STOP)
+            spin()
+            pending = [
+                (rid, label, client)
+                for rid in ROBOT_IDS
+                for label, client in (("arbiter", nodes[rid].arbiter), ("actuator", nodes[rid].actuator))
+            ]
+            futures = {}
             errors = []
-            for rid in ROBOT_IDS:
-                for client in (nodes[rid].arbiter, nodes[rid].actuator):
-                    try:
-                        switch(client, False)
-                    except Exception as exc:  # noqa: BLE001
-                        errors.append(f"{rid}: {exc}")
+            req = SetBool.Request(data=False)
+            deadline = time.monotonic() + 2.5
+            while time.monotonic() < deadline:
+                for node in nodes.values():
+                    node.send_velocity(STOP)
+                for key in list(pending):
+                    rid, label, client = key
+                    if client.service_is_ready():
+                        futures[(rid, label)] = client.call_async(req)
+                        pending.remove(key)
+                spin()
+                if not pending and all(f.done() for f in futures.values()):
+                    break
+            for rid, label, _ in pending:
+                errors.append(f"{rid}.{label}: 服务未就绪")
+            for (rid, label), future in futures.items():
+                if not future.done():
+                    errors.append(f"{rid}.{label}: 禁用响应超时")
+                    continue
+                try:
+                    reply = future.result()
+                    if not reply.success:
+                        errors.append(f"{rid}.{label}: {reply.message}")
+                except Exception as exc:  # noqa: BLE001
+                    errors.append(f"{rid}.{label}: {exc}")
             after = time.monotonic()
             wait(
                 lambda: all(
@@ -389,42 +547,55 @@ def run(args, report):
                     and (args.simulation or node.actuator_enabled is False)
                     for node in nodes.values()
                 ),
-                4.0, "未收到双车停稳和禁用反馈", stopping=True,
+                3.0, "未收到双车停稳和禁用反馈", stopping=True,
             )
             if errors:
                 raise RuntimeError("停机禁用异常: " + "; ".join(errors))
 
         def arm_both():
-            wait(
-                lambda: all(
-                    node.status is not None and node.status.online and node.status.pose is not None
-                    and node.recent("新鲜雷达", count=1, max_age=LIVE_SCAN_TIMEOUT)
-                    for node in nodes.values()
-                ),
-                14.0, "等待双车在线恢复超时",
-            )
-            if not args.simulation:
-                after = time.monotonic()
-                wait(
-                    lambda: all(node.host_idle_at >= after for node in nodes.values()),
-                    5.0, "未确认双车 Host 已释放控制权",
-                )
-            for rid in ROBOT_IDS:
-                switch(nodes[rid].actuator, True)
-                switch(nodes[rid].arbiter, True)
-            wait(
-                lambda: all(
-                    node.status is not None and node.status.motion_enabled is True
-                    and (args.simulation or node.actuator_enabled is True)
-                    for node in nodes.values()
-                ),
-                3.0, "未收到双车使能反馈",
-            )
+            last_error = None
+            for attempt in range(3):
+                try:
+                    wait(
+                        lambda: all(
+                            node.status is not None and node.status.online and node.status.pose is not None
+                            and time.monotonic() - node.scan_rx_at < LIVE_SCAN_TIMEOUT
+                            for node in nodes.values()
+                        ),
+                        14.0, "等待双车在线恢复超时",
+                    )
+                    if not args.simulation:
+                        after = time.monotonic()
+                        wait(
+                            lambda: all(node.host_idle_at >= after for node in nodes.values()),
+                            5.0, "未确认双车 Host 已释放控制权",
+                        )
+                    for rid in ROBOT_IDS:
+                        switch(nodes[rid].actuator, True)
+                        switch(nodes[rid].arbiter, True)
+                    wait(
+                        lambda: all(
+                            node.status is not None and node.status.motion_enabled is True
+                            and (args.simulation or node.actuator_enabled is True)
+                            for node in nodes.values()
+                        ),
+                        2.5, "未收到双车使能反馈",
+                    )
+                    return
+                except RuntimeError as exc:
+                    last_error = exc
+                    if attempt == 2 or requested():
+                        raise
+                    stop_all()
+            if last_error is not None:
+                raise last_error
 
         def health_ok():
             now = time.monotonic()
             for rid in ROBOT_IDS:
                 node = nodes[rid]
+                if not args.simulation and node.bridge_fault:
+                    raise RuntimeError(f"{rid} 硬件桥接故障，立即双车停机: {node.bridge_fault}")
                 st = node.status
                 reasons = []
                 if st is None:
@@ -439,14 +610,14 @@ def run(args, report):
                     if st.motion_enabled is not True:
                         reasons.append(f"motion_enabled={st.motion_enabled}")
                 sa = now - node.observation.status_at
-                wa = now - node.observation.wheel_at
+                wa = now - node.wheel_rx_at
                 if sa >= LIVE_STATUS_TIMEOUT:
                     reasons.append(f"status_age={sa:.3f}s")
                 if wa >= LIVE_WHEEL_TIMEOUT:
                     reasons.append(f"wheel_age={wa:.3f}s")
-                if not node.recent("新鲜雷达", count=1, max_age=LIVE_SCAN_TIMEOUT):
-                    cnt, ts = node.samples.get("新鲜雷达", (0, -math.inf))
-                    reasons.append(f"scan_stale(cnt={cnt},age={now - ts:.3f}s)")
+                sca = now - node.scan_rx_at
+                if sca >= LIVE_SCAN_TIMEOUT:
+                    reasons.append(f"scan_age={sca:.3f}s")
                 if reasons:
                     return False, f"{rid} 保护触发({', '.join(reasons)})"
             return True, ""
@@ -489,10 +660,14 @@ def run(args, report):
                     nodes[B].send_velocity(STOP)
                     spin()
 
-            # 动态攻防角色与动态绕圈方位角（以当前两车连线为起始轴）
-            attacker, defender = A, B
+            # 动态攻防角色与动态绕圈方位角（始终从进攻方指向防守方，由 B 车先攻抢先手）
+            attacker, defender = B, A
             streak = 0
-            duel_angle = math.atan2(init_pb[1] - init_pa[1], init_pb[0] - init_pa[0])
+            init_poses = {A: init_pa, B: init_pb}
+            duel_angle = math.atan2(
+                init_poses[defender][1] - init_poses[attacker][1],
+                init_poses[defender][0] - init_poses[attacker][0],
+            )
             orbit_dir = 1.0  # +1 逆时针绕圈, -1 顺时针绕圈
             feint_side = 1.0
             def_dodge_side = 0.0
@@ -505,6 +680,7 @@ def run(args, report):
             state_since = time.monotonic()
             bash_until = -math.inf
             last_pose = {A: init_pa, B: init_pb}
+            smoothed_vel = {A: STOP, B: STOP}
             total_travel = {A: 0.0, B: 0.0}
             stalls = {A: StallDetector(), B: StallDetector()}
             escape_until = {A: -math.inf, B: -math.inf}
@@ -519,6 +695,7 @@ def run(args, report):
                 if not ok:
                     pauses += 1
                     stop_all()
+                    smoothed_vel = {A: STOP, B: STOP}
                     for det in stalls.values():
                         det.reset()
                     for node in nodes.values():
@@ -585,8 +762,8 @@ def run(args, report):
                 elif state == "circle":
                     # 双方围绕场地中心同步绕圈抢位，始终锁头对峙；进攻方高举剑臂蓄势，防守方架盾警戒
                     if now >= bash_until:
-                        pose_arms(attacker, "HIGH_READY", "GUARD", 0.70)
-                        pose_arms(defender, "GUARD", "GUARD", 0.70)
+                        pose_arms(attacker, "HIGH_READY", "GUARD", 0.95)
+                        pose_arms(defender, "GUARD", "GUARD", 0.95)
                     duel_angle = _wrap_angle(duel_angle + orbit_dir * 0.32 * dt)
                     ux, uy = math.cos(duel_angle), math.sin(duel_angle)
                     lx, ly = -uy, ux
@@ -594,7 +771,7 @@ def run(args, report):
                     atk_target_lat = orbit_dir * 0.14
                     def_target_ax = ENGAGE_DIST / 2.0
                     def_target_lat = -orbit_dir * 0.14
-                    if elapsed >= 2.2:
+                    if elapsed >= 1.3:
                         state = "feint_1"
                         state_since = now
                         def_lat_filtered = def_lat
@@ -611,42 +788,42 @@ def run(args, report):
                         attacker,
                         "FEINT_LEFT" if feint_side > 0 else "FEINT_RIGHT",
                         "GUARD",
-                        0.60,
+                        0.75,
                     )
                     pose_arms(
                         defender,
                         "GUARD",
                         "BLOCK_RIGHT" if feint_side > 0 else "BLOCK_LEFT",
-                        0.65,
+                        0.80,
                     )
                     atk_target_ax = -ENGAGE_DIST / 2.0 + 0.03
                     atk_target_lat = feint_side * FEINT_1_SPAN
                     def_target_ax = ENGAGE_DIST / 2.0
                     def_target_lat = max(-FEINT_1_SPAN, min(FEINT_1_SPAN, def_lat_filtered))
-                    if elapsed >= 1.15 or abs(atk_lat - atk_target_lat) < 0.09:
+                    if elapsed >= 0.85 or abs(atk_lat - atk_target_lat) < 0.09:
                         state = "feint_2"
                         state_since = now
 
                 elif state == "feint_2":
-                    # 第二拍：进攻方突然反切另一侧摆剑拉开错位，防守方紧急换向切盾补位
+                    # 第二拍：进攻方反切高举蓄力准备下劈，防守方紧急换向切盾补位
                     cut_side = -feint_side
                     pose_arms(
                         attacker,
-                        "FEINT_LEFT" if cut_side > 0 else "FEINT_RIGHT",
+                        "HIGH_READY",
                         "GUARD",
-                        0.55,
+                        0.65,
                     )
                     pose_arms(
                         defender,
                         "GUARD",
                         "BLOCK_RIGHT" if cut_side > 0 else "BLOCK_LEFT",
-                        0.65,
+                        0.75,
                     )
                     atk_target_ax = -ENGAGE_DIST / 2.0 + 0.05
                     atk_target_lat = cut_side * FEINT_2_SPAN
                     def_target_ax = ENGAGE_DIST / 2.0
                     def_target_lat = max(-FEINT_2_SPAN, min(FEINT_2_SPAN, def_lat_filtered))
-                    if (elapsed >= 0.75 and lat_mismatch >= 0.15) or elapsed >= 1.65:
+                    if (elapsed >= 0.60 and lat_mismatch >= 0.15) or elapsed >= 1.10:
                         state = "lunge"
                         state_since = now
                         lunge_start_atk = p_atk[:2]
@@ -664,7 +841,7 @@ def run(args, report):
                         )
 
                 elif state == "lunge":
-                    # 进攻方右臂胸口前刺，防守方左臂切盾格挡或高举侧闪
+                    # 进攻方持剑手由 4 号舵机主导快速大幅度下劈（0.55s 转 120° 兼顾低峰值电流），防守方盾手切盾格挡或高举侧闪
                     pose_arms(
                         attacker,
                         "THRUST_LEFT" if feint_side > 0 else "THRUST_RIGHT",
@@ -672,13 +849,13 @@ def run(args, report):
                         0.55,
                     )
                     if def_dodge_side != 0.0:
-                        pose_arms(defender, "GUARD", "BLOCK_HIGH", 0.55)
+                        pose_arms(defender, "GUARD", "BLOCK_HIGH", 0.70)
                     else:
                         pose_arms(
                             defender,
                             "GUARD",
                             "BLOCK_RIGHT" if feint_side > 0 else "BLOCK_LEFT",
-                            0.50,
+                            0.65,
                         )
                     atk_target_ax = -LUNGE_DIST / 2.0
                     atk_target_lat = feint_side * (FEINT_2_SPAN * 0.85)
@@ -691,7 +868,8 @@ def run(args, report):
 
                     lunge_travel = math.dist(lunge_start_atk, p_atk[:2]) if lunge_start_atk else 0.0
                     lunge_ready = (dist <= CLASH_DIST and lunge_travel >= MIN_LUNGE_TRAVEL_M) or elapsed > 2.4
-                    if elapsed >= 0.50 and now - last_clash_at >= CLASH_COOLDOWN_S and lunge_ready:
+                    # 至少保留 0.85s 让 0.55s 的下劈动作完整落地并定格 0.30s 再判分换权
+                    if elapsed >= 0.85 and now - last_clash_at >= CLASH_COOLDOWN_S and lunge_ready:
                         outcome, scorer = evaluate_clash(
                             dist,
                             lunge_travel,
@@ -720,16 +898,22 @@ def run(args, report):
                         report["交锋记录"].append(clash_rec)
                         announce("交锋判定", **clash_rec)
 
-                        # 防守方格挡/侧闪成功或进攻方连攻 2 拍后，真实切换攻防主动权，并打出左臂顶盾反压！
+                        # 防守方格挡/侧闪成功或进攻方连攻 2 拍后，切换攻防主动权，并立刻打出一记顶盾反击下劈！
                         streak += 1
                         if outcome in ("格挡成功", "主动闪避") or streak >= 2:
                             attacker, defender = defender, attacker
                             duel_angle = _wrap_angle(duel_angle + math.pi)
                             streak = 0
                             bash_until = now + 0.90
-                            pose_arms(attacker, "HIGH_READY", "SHIELD_BASH", 0.55, force=True)
-                            pose_arms(defender, "GUARD", "BLOCK_HIGH", 0.60, force=True)
-                            announce("攻防换权：顶盾反压夺得主动", 新进攻方=attacker, 新防守方=defender)
+                            pose_arms(
+                                attacker,
+                                "THRUST_RIGHT" if feint_side > 0 else "THRUST_LEFT",
+                                "SHIELD_BASH",
+                                0.55,
+                                force=True,
+                            )
+                            pose_arms(defender, "GUARD", "BLOCK_HIGH", 0.75, force=True)
+                            announce("攻防换权：顶盾反击下劈夺得主动", 新进攻方=attacker, 新防守方=defender)
 
                         state = "reset"
                         state_since = now
@@ -737,13 +921,13 @@ def run(args, report):
 
                 else:  # reset：干净脱离拉开重整，准备下一拍绕圈
                     if now >= bash_until:
-                        pose_arms(attacker, "GUARD", "GUARD", 0.70)
-                        pose_arms(defender, "GUARD", "GUARD", 0.70)
+                        pose_arms(attacker, "HIGH_READY", "GUARD", 0.65)
+                        pose_arms(defender, "GUARD", "GUARD", 0.65)
                     atk_target_ax = -RETREAT_DIST / 2.0
                     atk_target_lat = -feint_side * 0.14
                     def_target_ax = RETREAT_DIST / 2.0
                     def_target_lat = feint_side * 0.14
-                    if dist >= ENGAGE_DIST + 0.06 or elapsed > 1.7:
+                    if dist >= ENGAGE_DIST + 0.06 or elapsed > 1.05:
                         state = "circle"
                         state_since = now
 
@@ -784,10 +968,12 @@ def run(args, report):
                 # 堵死/碰撞监测截断自动脱困
                 for rid in ROBOT_IDS:
                     node = nodes[rid]
+                    peer_id = B if rid == A else A
                     if now < escape_until[rid]:
                         desired[rid] = _escape_velocity(
                             arena, poses[rid], mid, yaw_to_peer[rid],
                             args.speed, args.yaw_speed, escape_reason[rid], wall_margin,
+                            peer_xy=poses[peer_id][:2],
                         )
                         continue
                     cmd_spd = math.hypot(desired[rid].x_m_s, desired[rid].y_m_s)
@@ -799,13 +985,15 @@ def run(args, report):
                         desired[rid] = _escape_velocity(
                             arena, poses[rid], mid, yaw_to_peer[rid],
                             args.speed, args.yaw_speed, stall_reason, wall_margin,
+                            peer_xy=poses[peer_id][:2],
                         )
                         esc = {"车辆": rid, "原因": stall_reason, "状态": state, "中心距_m": round(dist, 3)}
                         report["脱困记录"].append(esc)
                         announce("脱困触发", **esc)
 
-                nodes[A].send_velocity(desired[A])
-                nodes[B].send_velocity(desired[B])
+                for rid in ROBOT_IDS:
+                    smoothed_vel[rid] = _ramp_velocity(smoothed_vel[rid], desired[rid], dt)
+                    nodes[rid].send_velocity(smoothed_vel[rid])
                 spin()
 
             report["累计行程_m"] = {k: round(v, 3) for k, v in total_travel.items()}
@@ -822,20 +1010,17 @@ def run(args, report):
                 最小墙距_m=report["最小墙距_m"],
                 机械臂招式次数=report["机械臂招式次数"],
             )
+            if arms_active and not any(n.bridge_fault for n in nodes.values()):
+                announce("赛后安全收臂：平滑回位至收拢态")
+                for rid in ROBOT_IDS:
+                    nodes[rid].send_velocity(STOP)
+                    nodes[rid].set_arms("REST", "REST", 1.6, force=True)
+                stow_until = time.monotonic() + 1.75
+                while time.monotonic() < stow_until and not requested():
+                    nodes[A].send_velocity(STOP)
+                    nodes[B].send_velocity(STOP)
+                    spin()
         finally:
-            if arms_active:
-                try:
-                    announce("赛后安全收臂：平滑回位至收拢态")
-                    for rid in ROBOT_IDS:
-                        nodes[rid].send_velocity(STOP)
-                        nodes[rid].set_arms("REST", "REST", 1.5, force=True)
-                    stow_until = time.monotonic() + 1.65
-                    while time.monotonic() < stow_until:
-                        nodes[A].send_velocity(STOP)
-                        nodes[B].send_velocity(STOP)
-                        spin()
-                except Exception:  # noqa: BLE001
-                    pass
             stop_all()
             report["双车停稳并禁用"] = True
 

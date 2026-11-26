@@ -11,7 +11,7 @@ alohamini_lerobot_bridge:
     # their state appear fresh to MoveIt.
     max_state_response_age_sec: 0.25
     command_timeout_sec: 0.5
-    trajectory_hold_sec: 0.25
+    trajectory_hold_sec: 0.75
     arm_path_tolerance_rad: 0.35
     gripper_path_tolerance_rad: 0.5
     lift_path_tolerance_m: 0.03

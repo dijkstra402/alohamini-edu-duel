@@ -32,6 +32,8 @@ setup(
             "duel_hybrid = alohamini_duel.hybrid:main",
             "duel_hw_rounds = alohamini_duel.dual_hardware:main",
             "duel_live_match = alohamini_duel.live_match:main",
+            "duel_onboard = alohamini_duel.onboard_duel:main",
+            "duel_auto_localize = alohamini_duel.auto_localize:main",
             "duel_check = alohamini_duel.preflight:main",
             "duel_stop_watch = alohamini_duel.stop_watch:main",
             "duel_route = alohamini_duel.route:main",

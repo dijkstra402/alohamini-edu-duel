@@ -18,7 +18,7 @@ from tf2_ros import Buffer, TransformException, TransformListener
 
 from .arena import BASE_RADIUS, ROBOT_IDS, Arena
 from .cmd_vel_arbiter import LOOKAHEAD, MAX_SPEED, MAX_YAW_SPEED, STOP, VelocityArbiter
-from .peer_sync import HEARTBEAT_PERIOD, MAX_PACKET_BYTES, PeerLink, open_peer_socket
+from .peer_sync import HEARTBEAT_PERIOD, LINK_STOP_TIMEOUT, MAX_PACKET_BYTES, PeerLink, open_peer_socket
 from .ros_domains import spin_until_shutdown
 from .status import (
     MAX_POSE_AGE,
@@ -50,12 +50,17 @@ class DuelBase(Node):
             "max_yaw_speed": MAX_YAW_SPEED,
             "base_radius": BASE_RADIUS,
             "lookahead": LOOKAHEAD,
+            "scan_timeout": SCAN_TIMEOUT,
+            "max_scan_age": MAX_SCAN_AGE,
+            "link_timeout": LINK_STOP_TIMEOUT,
         }
         for name, default in defaults.items():
             self.declare_parameter(name, default)
         settings = {name: self.get_parameter(name).value for name in defaults}
         if settings["robot_id"] not in ROBOT_IDS or not settings["peer_ip"]:
             raise ValueError("必须指定本机编号和对端地址")
+        self.scan_timeout = float(settings["scan_timeout"])
+        self.max_scan_age = float(settings["max_scan_age"])
         self.arena = Arena.load(settings["arena"], settings["map"])
         self.arbiter = VelocityArbiter(
             self.arena,
@@ -64,7 +69,9 @@ class DuelBase(Node):
             base_radius=float(settings["base_radius"]),
             lookahead=float(settings["lookahead"]),
         )
-        self.link = PeerLink(settings["robot_id"], self.arena)
+        self.link = PeerLink(
+            settings["robot_id"], self.arena, link_timeout=float(settings["link_timeout"])
+        )
         self.tf = Buffer(node=self)
         self.listener = TransformListener(self.tf, self)
         self.odometry: tuple[Odometry, float] | None = None
@@ -144,8 +151,8 @@ class DuelBase(Node):
             return False
         header, received = self.scan
         return (
-            now - received <= SCAN_TIMEOUT
-            and fresh_stamp(header, "laser_frame", now_ns, MAX_SCAN_AGE) is not None
+            now - received <= self.scan_timeout
+            and fresh_stamp(header, "laser_frame", now_ns, self.max_scan_age) is not None
         )
 
     def _local_state(self, now_ns, now):
