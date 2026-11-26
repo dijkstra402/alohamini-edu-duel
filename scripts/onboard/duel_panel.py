@@ -7,6 +7,7 @@ import argparse
 import json
 import math
 import os
+import random
 import shutil
 import struct
 import subprocess
@@ -67,8 +68,9 @@ PHASE_META = {
     "READY_WAIT": ("等待对手就绪", C_AMBER, "#451a03"),
     "COUNTDOWN": ("同步倒计时", C_ORANGE, "#431407"),
     "ARMING": ("双车同步使能", C_BLUE, "#172554"),
-    "RAISING": ("亮剑起手", C_CYAN, "#083344"),
+    "RAISING": ("亮剑敬礼中", C_CYAN, "#083344"),
     "FIGHTING": ("激战交锋中", C_CYAN, "#083344"),
+    "CELEBRATING": ("胜负致意庆祝", "#facc15", "#422006"),
     "STOWING": ("赛后安全收臂", "#a855f7", "#3b0764"),
     "FINISHED": ("本局完赛", C_GREEN, "#052e16"),
     "ESTOP": ("已触发急停", C_RED, "#450a0a"),
@@ -114,57 +116,169 @@ OPEN_ZH = {
 
 
 class SoundFX:
-    """纯标准库合成 WAV 音效生成器（无第三方依赖，异步非阻塞播放）。"""
+    """纯标准库合成 WAV 音效生成器（多谐波金属剑刃撞击/盾牌闷响/开闭幕礼号，异步非阻塞播放）。"""
 
     SAMPLE_RATE = 22050
 
     def __init__(self, out_dir: Path = SFX_DIR):
         self.out_dir = out_dir
-        self.player = shutil.which("pw-play") or shutil.which("aplay")
+        self.player = shutil.which("pw-play") or shutil.which("aplay") or shutil.which("afplay")
         self.files: dict[str, Path] = {}
         self._last_at: dict[str, float] = {}
         self._generate_all()
 
     @classmethod
+    def _pack_samples(cls, samples: list[float]) -> bytes:
+        frames = bytearray(len(samples) * 2)
+        for i, s in enumerate(samples):
+            val = int(max(-32767, min(32767, s * 32767.0)))
+            struct.pack_into("<h", frames, i * 2, val)
+        return bytes(frames)
+
+    @classmethod
     def _synth(cls, segments: list[tuple[float, float, float, float]]) -> bytes:
         """segments: [(freq_start, freq_end, dur_s, amp), ...]"""
-        frames = bytearray()
         sr = cls.SAMPLE_RATE
+        out: list[float] = []
         for f0, f1, dur, amp in segments:
             n = max(1, int(sr * dur))
             phase = 0.0
             for i in range(n):
                 u = i / float(n)
                 freq = f0 + (f1 - f0) * u
-                env = min(1.0, i / max(1.0, 0.012 * sr)) * math.exp(-3.4 * u)
-                val = int(max(-32767, min(32767, amp * env * math.sin(phase) * 32767)))
-                frames.extend(struct.pack("<h", val))
+                env = min(1.0, i / max(1.0, 0.010 * sr)) * math.exp(-3.4 * u)
+                tone = 0.72 * math.sin(phase) + 0.22 * math.sin(2.0 * phase) + 0.06 * math.sin(3.0 * phase)
+                out.append(amp * env * tone)
                 phase += 2.0 * math.pi * freq / sr
-        return bytes(frames)
+        return cls._pack_samples(out)
 
-    def _write_wav(self, name: str, segments: list[tuple[float, float, float, float]]):
+    @classmethod
+    def _synth_metal_clash(cls, dur_s: float = 0.28) -> bytes:
+        """剑刃钢片交击音：12ms 锐利高频噪声瞬态 + 5 路非谐波钢片振鸣叠加。"""
+        sr = cls.SAMPLE_RATE
+        n = max(1, int(sr * dur_s))
+        rng = random.Random(42)
+        modes = [
+            (1480.0, 0.26, 7.5),
+            (2370.0, 0.24, 9.0),
+            (3510.0, 0.18, 12.0),
+            (4920.0, 0.14, 15.0),
+            (6180.0, 0.10, 18.0),
+        ]
+        phases = [0.0] * len(modes)
+        out: list[float] = []
+        noise_n = max(1, int(0.012 * sr))
+        for i in range(n):
+            t = i / float(sr)
+            atk = min(1.0, i / max(1.0, 0.002 * sr))
+            sig = 0.0
+            for idx, (freq, amp, decay) in enumerate(modes):
+                sig += amp * math.exp(-decay * t) * math.sin(phases[idx])
+                phases[idx] += 2.0 * math.pi * freq / sr
+            if i < noise_n:
+                sig += 0.34 * (1.0 - i / float(noise_n)) * rng.uniform(-1.0, 1.0)
+            out.append(max(-0.95, min(0.95, 0.85 * atk * sig)))
+        return cls._pack_samples(out)
+
+    @classmethod
+    def _synth_shield_block(cls, dur_s: float = 0.22) -> bytes:
+        """盾牌格挡反震音：厚重低频冲击 + 短促金属刮擦泛音。"""
+        sr = cls.SAMPLE_RATE
+        n = max(1, int(sr * dur_s))
+        rng = random.Random(42)
+        p_body = 0.0
+        p_m1 = 0.0
+        p_m2 = 0.0
+        out: list[float] = []
+        noise_n = max(1, int(0.018 * sr))
+        for i in range(n):
+            t = i / float(sr)
+            u = i / float(n)
+            f_body = 155.0 + (92.0 - 155.0) * min(1.0, u * 1.6)
+            body = 0.56 * math.exp(-14.0 * t) * math.sin(p_body)
+            scrape = 0.20 * math.exp(-20.0 * t) * (math.sin(p_m1) + 0.6 * math.sin(p_m2))
+            p_body += 2.0 * math.pi * f_body / sr
+            p_m1 += 2.0 * math.pi * 2180.0 / sr
+            p_m2 += 2.0 * math.pi * 3290.0 / sr
+            burst = 0.22 * (1.0 - i / float(noise_n)) * rng.uniform(-1.0, 1.0) if i < noise_n else 0.0
+            atk = min(1.0, i / max(1.0, 0.003 * sr))
+            out.append(max(-0.95, min(0.95, atk * (body + scrape + burst))))
+        return cls._pack_samples(out)
+
+    @classmethod
+    def _synth_chord_seq(cls, notes: list[tuple[list[float], float, float]]) -> bytes:
+        """多和弦礼号音：notes = [([f1, f2, ...], dur_s, amp), ...]"""
+        sr = cls.SAMPLE_RATE
+        out: list[float] = []
+        for freqs, dur, amp in notes:
+            n = max(1, int(sr * dur))
+            phases = [0.0] * len(freqs)
+            k = 1.0 / max(1, len(freqs))
+            for i in range(n):
+                u = i / float(n)
+                env = min(1.0, i / max(1.0, 0.015 * sr)) * math.exp(-2.8 * u)
+                val = 0.0
+                for idx, f in enumerate(freqs):
+                    p = phases[idx]
+                    val += 0.72 * math.sin(p) + 0.22 * math.sin(2.0 * p) + 0.06 * math.sin(3.0 * p)
+                    phases[idx] += 2.0 * math.pi * f / sr
+                out.append(max(-0.95, min(0.95, amp * env * k * val)))
+        return cls._pack_samples(out)
+
+    def _write_wav(self, name: str, raw_pcm: bytes):
         path = self.out_dir / f"{name}.wav"
-        data = self._synth(segments)
         with wave.open(str(path), "wb") as wf:
             wf.setnchannels(1)
             wf.setsampwidth(2)
             wf.setframerate(self.SAMPLE_RATE)
-            wf.writeframes(data)
+            wf.writeframes(raw_pcm)
         self.files[name] = path
 
     def _generate_all(self):
         try:
             self.out_dir.mkdir(parents=True, exist_ok=True)
-            self._write_wav("beep", [(880.0, 880.0, 0.09, 0.45)])
-            self._write_wav("start", [(660.0, 660.0, 0.09, 0.48), (1320.0, 1320.0, 0.15, 0.55)])
-            self._write_wav("clash", [(1850.0, 2740.0, 0.15, 0.58)])
-            self._write_wav("block", [(220.0, 440.0, 0.14, 0.58)])
-            self._write_wav("score", [(880.0, 880.0, 0.09, 0.48), (1175.0, 1175.0, 0.13, 0.56)])
+            self._write_wav("beep", self._synth([(880.0, 880.0, 0.09, 0.45)]))
+            self._write_wav(
+                "salute",
+                self._synth_chord_seq([
+                    ([523.25, 659.25], 0.13, 0.48),
+                    ([659.25, 783.99], 0.13, 0.52),
+                    ([783.99, 1046.5], 0.24, 0.58),
+                ]),
+            )
+            self._write_wav("start", self._synth([(660.0, 660.0, 0.08, 0.48), (1320.0, 1320.0, 0.16, 0.58)]))
+            self._write_wav("clash", self._synth_metal_clash(0.28))
+            self._write_wav("block", self._synth_shield_block(0.22))
+            self._write_wav("score", self._synth([(880.0, 880.0, 0.09, 0.48), (1175.0, 1175.0, 0.14, 0.58)]))
+            self._write_wav(
+                "victory",
+                self._synth_chord_seq([
+                    ([523.25, 659.25], 0.11, 0.50),
+                    ([659.25, 783.99], 0.11, 0.52),
+                    ([783.99, 987.77], 0.12, 0.55),
+                    ([1046.5, 1318.5, 1567.98], 0.30, 0.62),
+                ]),
+            )
+            self._write_wav(
+                "bow",
+                self._synth_chord_seq([
+                    ([587.33], 0.14, 0.44),
+                    ([523.25], 0.15, 0.42),
+                    ([392.00, 493.88], 0.24, 0.45),
+                ]),
+            )
+            self._write_wav(
+                "draw",
+                self._synth_chord_seq([
+                    ([523.25, 659.25, 783.99], 0.16, 0.50),
+                    ([587.33, 783.99, 987.77], 0.24, 0.52),
+                ]),
+            )
             self._write_wav(
                 "finish",
-                [(523.0, 523.0, 0.11, 0.48), (659.0, 659.0, 0.11, 0.50), (1046.0, 1046.0, 0.20, 0.60)],
+                self._synth([(523.0, 523.0, 0.11, 0.48), (659.0, 659.0, 0.11, 0.50), (1046.0, 1046.0, 0.20, 0.60)]),
             )
-            self._write_wav("estop", [(420.0, 420.0, 0.11, 0.55), (320.0, 320.0, 0.15, 0.60)])
+            self._write_wav("estop", self._synth([(420.0, 420.0, 0.11, 0.55), (320.0, 320.0, 0.15, 0.60)]))
         except Exception:
             self.files.clear()
 
@@ -468,7 +582,7 @@ class DuelPanelApp:
         if phase in ("READY_WAIT", "LOCALIZING", "COUNTDOWN"):
             threading.Thread(target=lambda: api_post("/cancel"), daemon=True).start()
             self._set_local_event("正在取消准备...")
-        elif phase in ("ARMING", "RAISING", "FIGHTING", "STOWING"):
+        elif phase in ("ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
             self.on_estop()
         else:
             threading.Thread(target=self._do_ready, daemon=True).start()
@@ -572,10 +686,23 @@ class DuelPanelApp:
                 else:
                     self._prev_cd_int = None
 
-                if phase in ("RAISING", "FIGHTING") and self._prev_phase not in ("RAISING", "FIGHTING"):
-                    self._trigger_flash(C_CYAN, "⚔  双车亮剑开战！", 0.55, "start")
+                if phase == "RAISING" and self._prev_phase != "RAISING":
+                    self._trigger_flash(C_CYAN, "🤺 双方面对面亮剑敬礼！", 0.90, "salute")
+                elif phase == "FIGHTING" and self._prev_phase != "FIGHTING":
+                    self._trigger_flash(C_CYAN, "⚔  入架完成 · 激战开始！", 0.65, "start")
+                elif phase == "CELEBRATING" and self._prev_phase != "CELEBRATING":
+                    rid = str(st.get("robot_id", self.robot_id))
+                    my_s = sa if rid == "sword_a" else sb
+                    opp_s = sb if rid == "sword_a" else sa
+                    if my_s > opp_s:
+                        self._trigger_flash("#facc15", f"🏆 胜利！高举长剑庆祝！  A {sa} : {sb} B", 1.80, "victory")
+                    elif my_s < opp_s:
+                        self._trigger_flash(C_CYAN, f"🙇 精彩对决 · 收剑致意  A {sa} : {sb} B", 1.80, "bow")
+                    else:
+                        self._trigger_flash(C_GREEN, f"🤝 势均力敌 · 举剑互礼  A {sa} : {sb} B", 1.80, "draw")
                 elif phase == "FINISHED" and self._prev_phase != "FINISHED":
-                    self._trigger_flash("#facc15", f"🏆 本局完赛  A {sa} : {sb} B", 0.90, "finish")
+                    finish_sfx = None if self._prev_phase in ("STOWING", "CELEBRATING") else "finish"
+                    self._trigger_flash("#facc15", f"🏆 本局完赛  A {sa} : {sb} B", 0.90, finish_sfx)
                 elif phase == "ESTOP" and self._prev_phase != "ESTOP":
                     self._trigger_flash(C_RED, "■  已触发紧急停止", 0.80, "estop")
                 elif self._prev_scores is not None and (sa, sb) != self._prev_scores and (sa + sb) > sum(self._prev_scores):
@@ -584,7 +711,13 @@ class DuelPanelApp:
                     self._trigger_flash(C_AMBER, "👁  视觉临场变招破防！", 0.55, "clash")
                 elif ev != self._prev_event and ("盾牌" in ev or "格挡" in ev or "换权" in ev):
                     self._trigger_flash(C_BLUE, "🛡  盾挡反击！", 0.50, "block")
-                elif (impacts > self._prev_impacts) or (vcontact and not self._prev_vcontact):
+                elif impacts > self._prev_impacts:
+                    imp_kind = str(st.get("last_impact_kind", "") or "")
+                    if "shield" in imp_kind:
+                        self._trigger_flash(C_BLUE, "🛡 盾牌硬挡反震！", 0.45, "block")
+                    else:
+                        self._trigger_flash("#38bdf8", "⚡ 剑刃金属交击！", 0.45, "clash")
+                elif vcontact and not self._prev_vcontact:
                     self._trigger_flash("#38bdf8", "⚡ 剑盾交锋碰撞！", 0.45, "clash")
 
             self._prev_phase = phase
@@ -1020,8 +1153,8 @@ class DuelPanelApp:
         if phase == "COUNTDOWN" and st:
             p_zh = f"同步倒计时 {st.get('countdown_s', 0.0):.1f}s"
 
-        glow_bd = p_col if phase in ("FIGHTING", "COUNTDOWN", "ESTOP", "READY_WAIT") else C_BORDER_HI
-        self._rr(x1, y1, x2, y2, r=16, fill=C_CARD_ALT, outline=glow_bd, width=1.8 if phase in ("FIGHTING", "COUNTDOWN", "ESTOP") else 1.2)
+        glow_bd = p_col if phase in ("FIGHTING", "RAISING", "CELEBRATING", "COUNTDOWN", "ESTOP", "READY_WAIT") else C_BORDER_HI
+        self._rr(x1, y1, x2, y2, r=16, fill=C_CARD_ALT, outline=glow_bd, width=1.8 if phase in ("FIGHTING", "RAISING", "CELEBRATING", "COUNTDOWN", "ESTOP") else 1.2)
         self._rr(x1 + 24, y1 + 1, x2 - 24, y1 + 5, r=2, fill=p_col, outline="")
 
         cx = (x1 + x2) / 2.0
@@ -1137,9 +1270,15 @@ class DuelPanelApp:
                 fill, hi, bd = (C_ORANGE_DEEP, "#fb923c", "#fed7aa")
                 icon, headline = "⏱", f"同步开战倒计时  {cd:.1f}s"
                 sub = "请退至围栏外安全区 · 点击可取消倒计时"
-            elif phase in ("ARMING", "RAISING", "FIGHTING", "STOWING"):
+            elif phase in ("ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
                 fill, hi, bd = (C_CYAN_DEEP, "#38bdf8", "#7dd3fc")
-                if st.get("standalone"):
+                if phase == "RAISING":
+                    icon, headline = "🤺", "亮剑敬礼中 · 准备入架"
+                    sub = "双车面对面行击剑敬礼，即将入架激战 · 点击亦可急停"
+                elif phase == "CELEBRATING":
+                    icon, headline = "🏆", f"赛末庆祝致意   A {sc.get('sword_a', 0)} : {sc.get('shield_b', 0)} B"
+                    sub = "胜者高举长剑庆祝 · 败者收剑致意 · 点击亦可急停"
+                elif st.get("standalone"):
                     icon, headline = "⚔", f"无网自主激战 · 第 {st.get('clash_count', 0)}/{st.get('target_clashes', 8)} 回合"
                     sub = "纯激光雷达实时锁敌与举盾防反中 · 点击亦可急停"
                 else:

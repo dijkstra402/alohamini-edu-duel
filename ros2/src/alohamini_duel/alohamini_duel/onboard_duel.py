@@ -87,6 +87,8 @@ from .status import scan_has_valid_ranges
 A, B = ROBOT_IDS
 PEER_STALE_S = 3.5
 COUNTDOWN_S = 3.0
+RAISING_CEREMONY_S = 3.60
+CELEBRATING_CEREMONY_S = 5.40
 LIDAR_OPP_STALE_S = 1.2
 # 无网单机 6 层硬安全常量（均在 base_link 坐标系校验）
 SA_LOOKAHEAD_S = 0.25
@@ -748,7 +750,7 @@ class OnboardDuelEngine(Node):
         self._reloc_msg = ""
 
         # 高层博弈流程状态
-        self.phase = "IDLE"  # IDLE | LOCALIZING | READY_WAIT | COUNTDOWN | ARMING | RAISING | FIGHTING | STOWING | FINISHED | ESTOP | ERROR
+        self.phase = "IDLE"  # IDLE | LOCALIZING | READY_WAIT | COUNTDOWN | ARMING | RAISING | FIGHTING | CELEBRATING | STOWING | FINISHED | ESTOP | ERROR
         self.local_ready = False
         self.last_event = "已就绪，点击「开始博弈」准备开战"
         self.error_msg = ""
@@ -793,6 +795,7 @@ class OnboardDuelEngine(Node):
         self._agent_in_pursuit: bool = False
         self._agent_pursuit_count: int = 0
         self._raising_at: float = -math.inf
+        self._celebrating_at: float = -math.inf
         self._agent_next_attack_at: float = time.monotonic() + (0.55 if self.robot_id == B else 0.75)
         self._agent_footwork: str = "flank_cut" if self.robot_id == B else "bait_pause"
         self._agent_footwork_until: float = time.monotonic() + 1.1
@@ -1176,7 +1179,7 @@ class OnboardDuelEngine(Node):
                     if ev_id and ev_id != self._last_sa_stop_id:
                         self._last_sa_stop_id = ev_id
                         self._on_peer_sa_stop(str(msg.get("kind", "estop")), str(msg.get("reason", "对端停止")))
-                elif mtype == "estop" and self.phase in ("COUNTDOWN", "ARMING", "RAISING", "FIGHTING", "STOWING"):
+                elif mtype == "estop" and self.phase in ("COUNTDOWN", "ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
                     self._enter_estop(f"收到 {self.peer_id} 联动急停信号", broadcast_peer=False)
                 continue
             self.peer_rx_at = now
@@ -1285,7 +1288,7 @@ class OnboardDuelEngine(Node):
                 return False, f"桥接未就绪: {self.bridge_msg}"
             if 0.0 < self.battery_v < SA_MIN_START_VOLT:
                 return False, f"电池电压过低({self.battery_v:.1f}V < {SA_MIN_START_VOLT:.1f}V)，请先充电"
-            if self.phase in ("COUNTDOWN", "ARMING", "RAISING", "FIGHTING", "STOWING"):
+            if self.phase in ("COUNTDOWN", "ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
                 return True, "已在同步博弈中"
             need_reloc = self.fit_pct < 75.0 or self.local_pose is None
         if need_reloc:
@@ -1331,7 +1334,7 @@ class OnboardDuelEngine(Node):
         return True, "已启动双车同步倒计时"
 
     def _on_peer_sa_start(self, cd_s: float):
-        if self.phase in ("COUNTDOWN", "ARMING", "RAISING", "FIGHTING", "STOWING"):
+        if self.phase in ("COUNTDOWN", "ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
             return
         ok, msg = self._start_standalone_countdown(
             cd_s, f"收到 {self.peer_id} 同步开战指令：{cd_s:.1f}s 后双车同步开打！"
@@ -1353,7 +1356,7 @@ class OnboardDuelEngine(Node):
                     self.error_msg = reason
         elif kind == "finish":
             with self.lock:
-                if self.phase in ("ARMING", "RAISING", "FIGHTING"):
+                if self.phase in ("ARMING", "RAISING", "FIGHTING", "CELEBRATING"):
                     self.phase = "STOWING"
                     self.phase_since = now
                     self.smoothed_vel = STOP
@@ -1365,7 +1368,7 @@ class OnboardDuelEngine(Node):
                 self._send_vel(STOP)
                 self._set_arms("REST", "REST", 1.5, force=True)
         else:  # estop
-            if self.phase in ("COUNTDOWN", "ARMING", "RAISING", "FIGHTING", "STOWING"):
+            if self.phase in ("COUNTDOWN", "ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
                 self._enter_estop(f"联动急停({self.peer_id}): {reason}", broadcast_peer=False)
 
     def _on_peer_reloc_data(self, msg: dict):
@@ -1656,10 +1659,111 @@ class OnboardDuelEngine(Node):
         self.combat_state = self._agent_state
         self.dynamic_strike_pose = ""
 
+    def _face_peer_yaw_vel(self, now: float, *, standalone: bool) -> BodyVelocity:
+        """仪式期间原地转向面向对手（纯旋转零平移，不侵入安全间距）。"""
+        if standalone:
+            with self.lock:
+                my_pose = self.local_pose
+                opp_xy = self.lidar_opp_xy
+                opp_age = now - self.lidar_opp_at
+            if my_pose is None or opp_xy is None or opp_age > LIDAR_OPP_STALE_S:
+                return STOP
+        else:
+            poses = self._get_poses()
+            if poses is None:
+                return STOP
+            my_pose = poses[self.robot_id]
+            opp_xy = poses[self.peer_id][:2]
+        yaw_to_opp = math.atan2(opp_xy[1] - my_pose[1], opp_xy[0] - my_pose[0])
+        yaw_err = _wrap_angle(yaw_to_opp - my_pose[2])
+        wz = max(-0.85, min(0.85, 1.8 * yaw_err)) if abs(yaw_err) > 0.06 else 0.0
+        return BodyVelocity(0.0, 0.0, wz)
+
+    def _ceremony_outcome(self, *, standalone: bool) -> str:
+        """判定赛末仪式角色：win（高举挥剑庆祝）/ lose（收剑鞠躬致意）/ draw（互礼）。"""
+        if standalone:
+            return "win" if self._sa_attack_count > self._sa_block_count else "draw"
+        my_s = int(self.scores.get(self.robot_id, 0))
+        opp_s = int(self.scores.get(self.peer_id, 0))
+        if my_s > opp_s:
+            return "win"
+        if my_s < opp_s:
+            return "lose"
+        return "draw"
+
+    def _tick_ceremony_raising(self, now: float, dt: float, started_at: float, *, standalone: bool):
+        """开赛 3 拍击剑敬礼：转向对视 -> 高举指天亮剑 -> 大幅垂剑挥礼 -> 沉肘入架。"""
+        elapsed = max(0.0, now - started_at)
+        if elapsed < 1.35:
+            vel = _ramp_velocity(self.smoothed_vel, self._face_peer_yaw_vel(now, standalone=standalone), dt)
+            self.smoothed_vel = vel
+            self._send_vel(vel)
+            self._set_arms("SALUTE_UP", "SHIELD_SALUTE", 0.85)
+        elif elapsed < 2.50:
+            vel = _ramp_velocity(self.smoothed_vel, self._face_peer_yaw_vel(now, standalone=standalone), dt)
+            self.smoothed_vel = vel
+            self._send_vel(vel)
+            self._set_arms("SALUTE_DROP", "SHIELD_TAUNT", 0.78)
+        else:
+            self.smoothed_vel = STOP
+            self._send_vel(STOP)
+            self._set_arms("GUARD", "GUARD", 0.65)
+
+    def _tick_ceremony_celebrating(self, now: float, dt: float, started_at: float, *, standalone: bool):
+        """赛末仪式编排：胜者双臂高举长剑左右欢呼 4 拍，败者面向胜者深鞠躬致意，平局举剑互礼。"""
+        self._agent_striking = False
+        elapsed = max(0.0, now - started_at)
+        outcome = self._ceremony_outcome(standalone=standalone)
+        if outcome == "win":
+            if elapsed < 0.95:
+                self._set_arms("VICTORY_HIGH_L", "SHIELD_VICTORY", 0.68)
+                target_vel = BodyVelocity(0.0, 0.0, +0.65)
+            elif elapsed < 1.90:
+                self._set_arms("VICTORY_HIGH_R", "SHIELD_VICTORY_R", 0.68)
+                target_vel = BodyVelocity(0.0, 0.0, -0.65)
+            elif elapsed < 2.85:
+                self._set_arms("VICTORY_HIGH_L", "SHIELD_VICTORY", 0.68)
+                target_vel = BodyVelocity(0.0, 0.0, +0.65)
+            elif elapsed < 3.80:
+                self._set_arms("VICTORY_HIGH_R", "SHIELD_VICTORY_R", 0.68)
+                target_vel = BodyVelocity(0.0, 0.0, -0.65)
+            else:
+                self._set_arms("SALUTE_UP", "SHIELD_VICTORY", 0.70)
+                self.smoothed_vel = STOP
+                self._send_vel(STOP)
+                return
+            vel = _ramp_velocity(self.smoothed_vel, target_vel, dt)
+            self.smoothed_vel = vel
+            self._send_vel(vel)
+        elif outcome == "lose":
+            if elapsed < 1.25:
+                vel = _ramp_velocity(self.smoothed_vel, self._face_peer_yaw_vel(now, standalone=standalone), dt)
+                self.smoothed_vel = vel
+                self._send_vel(vel)
+                self._set_arms("SALUTE_UP", "SHIELD_SALUTE", 0.78)
+            else:
+                self.smoothed_vel = STOP
+                self._send_vel(STOP)
+                self._set_arms("BOW_DEFEAT", "SHIELD_BOW", 1.15)
+        else:
+            if elapsed < 1.60:
+                vel = _ramp_velocity(self.smoothed_vel, self._face_peer_yaw_vel(now, standalone=standalone), dt)
+                self.smoothed_vel = vel
+                self._send_vel(vel)
+                self._set_arms("SALUTE_UP", "SHIELD_SALUTE", 0.85)
+            elif elapsed < 3.30:
+                self.smoothed_vel = STOP
+                self._send_vel(STOP)
+                self._set_arms("SALUTE_DROP", "SHIELD_TAUNT", 0.82)
+            else:
+                self.smoothed_vel = STOP
+                self._send_vel(STOP)
+                self._set_arms("SALUTE_UP", "SHIELD_SALUTE", 0.75)
+
     def _apply_master_match(self, m: dict, now: float):
         m_phase = m.get("phase", "IDLE")
         mid = int(m.get("match_id", 0))
-        active_phases = ("COUNTDOWN", "ARMING", "RAISING", "FIGHTING", "STOWING")
+        active_phases = ("COUNTDOWN", "ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING")
         if self.phase == "ESTOP" and mid <= self.match_id:
             return
         # 绝不用旧局非战斗态（IDLE/FINISHED/ESTOP/READY_WAIT）覆盖 B 车本机正在准备/重定位的状态
@@ -1712,21 +1816,24 @@ class OnboardDuelEngine(Node):
             self._local_enable_now()
         elif m_phase == "RAISING" and prev_phase != "RAISING":
             self._raising_at = now
-            self._set_arms("SALUTE", "SHIELD_TAUNT", 0.72, force=True)
-        elif m_phase == "RAISING" and (now - self._raising_at) >= 0.78:
-            self._set_arms("HIGH_READY", "GUARD", 0.55)
+            self._set_arms("SALUTE_UP", "SHIELD_SALUTE", 0.72, force=True)
         elif m_phase == "FIGHTING" and prev_phase != "FIGHTING":
             poses = self._get_poses()
             init_d = math.dist(poses[A][:2], poses[B][:2]) if poses else 1.25
             self._reset_agent_combat(now, init_d)
             self.match_deadline = now + float(self.args.duration)
+        elif m_phase == "CELEBRATING" and prev_phase != "CELEBRATING":
+            self._agent_striking = False
+            self._celebrating_at = now
+            self.smoothed_vel = STOP
+            self._send_vel(STOP)
         elif m_phase == "STOWING" and prev_phase != "STOWING":
             self._agent_striking = False
             self._send_vel(STOP)
             self.smoothed_vel = STOP
             self._set_arms("REST", "REST", 1.5, force=True)
         elif m_phase in ("FINISHED", "IDLE", "ERROR") and prev_phase in (
-            "ARMING", "RAISING", "FIGHTING", "STOWING"
+            "ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"
         ):
             self._agent_striking = False
             self._local_disable_now()
@@ -2186,13 +2293,16 @@ class OnboardDuelEngine(Node):
             self._send_vel(gated)
             if self.clash_count >= self.target_clashes or now >= self.match_deadline:
                 self._agent_striking = False
-                self.phase = "STOWING"
+                self.phase = "CELEBRATING"
                 self.phase_since = now
+                self._celebrating_at = now
                 self.smoothed_vel = STOP
                 self._send_vel(STOP)
-                self._set_arms("REST", "REST", 1.5, force=True)
-                self.last_event = f"比赛结束！共交锋 {self.clash_count} 回合，正在安全收臂..."
-                self._broadcast_sa_stop("finish", f"{self.robot_id} 完赛({self.clash_count}回合)")
+                outcome = self._ceremony_outcome(standalone=True)
+                if outcome == "win":
+                    self.last_event = f"🏆 完赛！共交锋 {self.clash_count} 回合（主动破防 {self._sa_attack_count} 次），高举长剑庆祝！"
+                else:
+                    self.last_event = f"🤝 完赛！共交锋 {self.clash_count} 回合，收剑互礼致意！"
         else:
             self.smoothed_vel = ramped
             self._send_vel(ramped)
@@ -2258,12 +2368,19 @@ class OnboardDuelEngine(Node):
 
         if self.clash_count >= self.target_clashes or now >= self.match_deadline:
             self._agent_striking = False
-            self.phase = "STOWING"
+            self.phase = "CELEBRATING"
             self.phase_since = now
+            self._celebrating_at = now
             self.smoothed_vel = STOP
             self._send_vel(STOP)
-            self._set_arms("REST", "REST", 1.5, force=True)
-            self._ref_last_event = f"比赛结束！最终比分 A {self.scores[A]} : {self.scores[B]} B，正在安全收臂..."
+            sa, sb = self.scores[A], self.scores[B]
+            if sa > sb:
+                winner_str = "A 车·剑客获胜！胜者高举挥剑庆祝，B 车收剑致意"
+            elif sb > sa:
+                winner_str = "B 车·盾卫获胜！胜者高举挥剑庆祝，A 车收剑致意"
+            else:
+                winner_str = "双方战平！面对面举剑互礼致意"
+            self._ref_last_event = f"🏆 比赛结束！最终比分 A {sa} : {sb} B（{winner_str}）"
             self.last_event = self._ref_last_event
 
     def _refresh_standalone_tf_pose(self, now: float):
@@ -2308,7 +2425,7 @@ class OnboardDuelEngine(Node):
             self._do_standalone_reloc()
 
         # ---------- Layer 3: 全程实时硬安全看门狗 ----------
-        if self.phase in ("ARMING", "RAISING", "FIGHTING", "STOWING"):
+        if self.phase in ("ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
             if self.bridge_fault:
                 self._enter_estop(f"{self.robot_id} 桥接故障: {self.bridge_fault}", broadcast_peer=True)
                 return
@@ -2369,16 +2486,15 @@ class OnboardDuelEngine(Node):
             if self.actuator_enabled:
                 self.phase = "RAISING"
                 self.phase_since = now
-                self._set_arms("SALUTE", "SHIELD_TAUNT", 0.72, force=True)
-                self.last_event = "亮剑敬礼起手！准备交锋"
+                self._raising_at = now
+                self._set_arms("SALUTE_UP", "SHIELD_SALUTE", 0.72, force=True)
+                self.last_event = "🤺 亮剑敬礼！即将入架交锋"
             elif now - self.phase_since > 4.0:
                 self._enter_estop("底盘/双臂使能超时", broadcast_peer=False)
 
         elif self.phase == "RAISING":
-            self._send_vel(STOP)
-            if 0.78 <= (now - self.phase_since) < 1.45:
-                self._set_arms("HIGH_READY", "GUARD", 0.55)
-            if now - self.phase_since >= 1.45:
+            self._tick_ceremony_raising(now, dt, self.phase_since, standalone=True)
+            if now - self.phase_since >= RAISING_CEREMONY_S:
                 self.phase = "FIGHTING"
                 self.phase_since = now
                 self.match_deadline = now + float(self.args.duration)
@@ -2394,6 +2510,17 @@ class OnboardDuelEngine(Node):
                     self._local_enable_now()
                 return
             self._tick_autonomous_combat(now, dt, standalone=True)
+
+        elif self.phase == "CELEBRATING":
+            self._tick_ceremony_celebrating(now, dt, self.phase_since, standalone=True)
+            if now - self.phase_since >= CELEBRATING_CEREMONY_S:
+                self.phase = "STOWING"
+                self.phase_since = now
+                self.smoothed_vel = STOP
+                self._send_vel(STOP)
+                self._set_arms("REST", "REST", 1.5, force=True)
+                self.last_event = f"致意礼成！共交锋 {self.clash_count} 回合，正在安全收臂..."
+                self._broadcast_sa_stop("finish", f"{self.robot_id} 完赛({self.clash_count}回合)")
 
         elif self.phase == "STOWING":
             self._agent_striking = False
@@ -2437,7 +2564,7 @@ class OnboardDuelEngine(Node):
             return
 
         # 检查本地硬件桥接故障（战斗中立即双向急停）
-        if self.phase in ("ARMING", "RAISING", "FIGHTING", "STOWING"):
+        if self.phase in ("ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
             if self.bridge_fault:
                 self._enter_estop(f"{self.robot_id} 桥接故障: {self.bridge_fault}", broadcast_peer=True)
                 return
@@ -2519,16 +2646,15 @@ class OnboardDuelEngine(Node):
                 if my_armed and self.peer_armed:
                     self.phase = "RAISING"
                     self.phase_since = now
-                    self._set_arms("SALUTE", "SHIELD_TAUNT", 0.72, force=True)
-                    self.last_event = "双车亮剑敬礼！即将高速交锋！"
+                    self._raising_at = now
+                    self._set_arms("SALUTE_UP", "SHIELD_SALUTE", 0.72, force=True)
+                    self.last_event = "🤺 双车面对面亮剑敬礼！准备入架！"
                 elif now - self.phase_since > 4.0:
                     self._enter_estop("双车同步使能超时", broadcast_peer=True)
 
             elif self.phase == "RAISING":
-                self._send_vel(STOP)
-                if 0.80 <= (now - self.phase_since) < 1.65:
-                    self._set_arms("HIGH_READY", "GUARD", 0.55)
-                if now - self.phase_since >= 1.65:
+                self._tick_ceremony_raising(now, dt, self.phase_since, standalone=False)
+                if now - self.phase_since >= RAISING_CEREMONY_S:
                     poses = self._get_poses()
                     init_d = math.dist(poses[A][:2], poses[B][:2]) if poses else 1.25
                     self.phase = "FIGHTING"
@@ -2553,6 +2679,17 @@ class OnboardDuelEngine(Node):
                     if self.phase == "FIGHTING":
                         self._tick_autonomous_combat(now, dt, standalone=False)
 
+            elif self.phase == "CELEBRATING":
+                self._tick_ceremony_celebrating(now, dt, self.phase_since, standalone=False)
+                if now - self.phase_since >= CELEBRATING_CEREMONY_S:
+                    self.phase = "STOWING"
+                    self.phase_since = now
+                    self.smoothed_vel = STOP
+                    self._send_vel(STOP)
+                    self._set_arms("REST", "REST", 1.5, force=True)
+                    self._ref_last_event = f"致意礼成！最终比分 A {self.scores[A]} : {self.scores[B]} B，正在安全收臂..."
+                    self.last_event = self._ref_last_event
+
             elif self.phase == "STOWING":
                 self._agent_striking = False
                 self._send_vel(STOP)
@@ -2566,7 +2703,13 @@ class OnboardDuelEngine(Node):
 
         else:
             # Follower (B) 在各战斗阶段的完全独立本机执行
-            if self.phase in ("ARMING", "RAISING", "STOWING"):
+            if self.phase == "RAISING":
+                self._agent_striking = False
+                self._tick_ceremony_raising(now, dt, self._raising_at, standalone=False)
+            elif self.phase == "CELEBRATING":
+                self._agent_striking = False
+                self._tick_ceremony_celebrating(now, dt, self._celebrating_at, standalone=False)
+            elif self.phase in ("ARMING", "STOWING"):
                 self._agent_striking = False
                 self._send_vel(STOP)
                 if self.phase == "ARMING" and not (self.motion_enabled and self.actuator_enabled):
