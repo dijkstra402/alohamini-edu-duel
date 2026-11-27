@@ -25,6 +25,41 @@ def _nodes(context, *, simulation):
         raise ValueError(f"robot_id 必须是 {ROBOT_IDS}")
     if not value("peer_ip"):
         raise ValueError("必须指定对端 PC 的地址")
+    use_map = value("use_map").lower() == "true"
+    sim_time = {"use_sim_time": simulation}
+    runtime_extra = {}
+    if value("collision_params"):
+        runtime_extra["collision_params"] = value("collision_params")
+    if value("ekf_params"):
+        runtime_extra["ekf_params"] = value("ekf_params")
+    runtime_node = include(
+        "alohamini_navigation",
+        "runtime.launch.py",
+        robot_model="alohamini2edu",
+        host=value("host"),
+        start_sensors="false" if simulation else value("start_sensors"),
+        use_rviz=value("use_rviz"),
+        base_only="true" if simulation else value("base_only"),
+        runtime_mode="simulation" if simulation else "hardware",
+        command_timeout_sec="" if simulation else str(COMMAND_TIMEOUT),
+        use_sim_time=str(simulation).lower(),
+        **runtime_extra,
+    )
+    radar_nodes = (
+        [
+            Node(
+                package="alohamini_duel",
+                executable="duel_radar",
+                parameters=[sim_time],
+                output="screen",
+            )
+        ]
+        if value("radar_diagnostics").lower() == "true"
+        else []
+    )
+    if not use_map:
+        return [runtime_node, *radar_nodes]
+
     map_path = Path(value("map")).expanduser().resolve()
     arena_path = Path(value("arena")).expanduser().resolve()
     if not map_path.is_file() or map_path.suffix not in (".yaml", ".yml"):
@@ -34,32 +69,14 @@ def _nodes(context, *, simulation):
     nav2_params = value("nav2_params") if not simulation else ""
     params, cleanup = configured_file(nav2_params or model_config("alohamini2edu", "nav2"), "nav2")
     configured = ParameterFile(params, allow_substs=True)
-    sim_time = {"use_sim_time": simulation}
     nav_enabled = value("use_nav2").lower() == "true"
     amcl_sensor_parameters = {}
     if simulation and value("lidar_from_map").lower() == "true":
         # 占用格生成的回波误差来自栅格化，按地图分辨率设定匹配尺度。
         amcl_sensor_parameters["sigma_hit"] = float(yaml.safe_load(map_path.read_bytes())["resolution"])
-    runtime_extra = {}
-    if value("collision_params"):
-        runtime_extra["collision_params"] = value("collision_params")
-    if value("ekf_params"):
-        runtime_extra["ekf_params"] = value("ekf_params")
     return [
         cleanup,
-        include(
-            "alohamini_navigation",
-            "runtime.launch.py",
-            robot_model="alohamini2edu",
-            host=value("host"),
-            start_sensors="false" if simulation else value("start_sensors"),
-            use_rviz=value("use_rviz"),
-            base_only="true" if simulation else value("base_only"),
-            runtime_mode="simulation" if simulation else "hardware",
-            command_timeout_sec="" if simulation else str(COMMAND_TIMEOUT),
-            use_sim_time=str(simulation).lower(),
-            **runtime_extra,
-        ),
+        runtime_node,
         Node(
             package="nav2_map_server",
             executable="map_server",
@@ -131,18 +148,7 @@ def _nodes(context, *, simulation):
             if nav_enabled
             else []
         ),
-        *(
-            [
-                Node(
-                    package="alohamini_duel",
-                    executable="duel_radar",
-                    parameters=[sim_time],
-                    output="screen",
-                )
-            ]
-            if value("radar_diagnostics").lower() == "true"
-            else []
-        ),
+        *radar_nodes,
     ]
 
 
@@ -155,8 +161,9 @@ def vehicle_launch(*, simulation):
     return LaunchDescription(
         [
             DeclareLaunchArgument("robot_id"),
-            DeclareLaunchArgument("map"),
-            DeclareLaunchArgument("arena"),
+            DeclareLaunchArgument("map", default_value=""),
+            DeclareLaunchArgument("arena", default_value=""),
+            DeclareLaunchArgument("use_map", default_value="true"),
             host_argument,
             DeclareLaunchArgument("peer_ip"),
             DeclareLaunchArgument("bind_ip", default_value="0.0.0.0"),

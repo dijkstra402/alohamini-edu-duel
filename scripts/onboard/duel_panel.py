@@ -613,10 +613,13 @@ class DuelPanelApp:
 
     def on_reloc(self):
         if self.demo_mode:
-            self._set_local_event("演示模式：已发起双车 360° 全图重定位")
+            self._set_local_event("演示模式：已发起雷达对手锁定")
             return
         threading.Thread(target=lambda: api_post("/reloc"), daemon=True).start()
-        self._set_local_event("已发起双车全图自动重定位...")
+        if self.status and self.status.get("map_free"):
+            self._set_local_event("正在通过激光雷达锁定前方对手...")
+        else:
+            self._set_local_event("已发起双车全图自动重定位...")
 
     def on_toggle_arms(self):
         self.arms_enabled = not self.arms_enabled
@@ -739,6 +742,8 @@ class DuelPanelApp:
                 int(st.get("clash_count", 0) or 0),
                 bool(st.get("bridge_ok")),
                 bool(st.get("peer_connected")),
+                bool(st.get("opp_detected")),
+                int(round(float(st.get("fit_pct", 0.0) or 0.0))),
                 bool(st.get("local_ready")),
                 bool(st.get("peer_ready")),
                 bool(st.get("arms_enabled")),
@@ -853,6 +858,7 @@ class DuelPanelApp:
 
         # 主标题 + 运行模式副标
         standalone = bool(st and st.get("standalone"))
+        map_free = bool(st and st.get("map_free"))
         cv.create_text(
             badge_x2 + 16,
             top_y1 + 20,
@@ -867,7 +873,11 @@ class DuelPanelApp:
             text=(
                 "PURE-LIDAR DUEL · 雷达自主博弈（一键同步起停 · 6层安全盾）"
                 if standalone
-                else "ONBOARD AUTONOMOUS DUEL · 零路由独立直连"
+                else (
+                    "MAP-FREE OPEN DUEL · 免建图开放场地 · 5GHz 直连同步"
+                    if map_free
+                    else "ONBOARD AUTONOMOUS DUEL · 零路由独立直连"
+                )
             ),
             fill=C_TEXT_DIM,
             anchor="w",
@@ -944,6 +954,8 @@ class DuelPanelApp:
         cx1, cx2 = lx2 + gap, lx2 + gap + center_w
         rx1, rx2 = cx2 + gap, W - pad
 
+        fit_lbl = "雷达锁敌" if map_free else "雷达定位拟合"
+        hb_lbl = "雷达" if map_free else "心跳"
         self._draw_robot_card(
             lx1, mid_y1, lx2, mid_y2,
             title=f"本机 · {self.self_tag}",
@@ -955,11 +967,12 @@ class DuelPanelApp:
             volt=float(st.get("battery_v", 0.0)) if st else 0.0,
             leds=[
                 ("桥接", bool(st and st.get("bridge_ok"))),
-                ("心跳", bool(st and st.get("duel_base_online"))),
+                (hb_lbl, bool(st and st.get("duel_base_online"))),
                 ("使能", bool(st and st.get("motion_enabled"))),
             ],
             is_offline=(st is None),
             is_peer=False,
+            fit_label=fit_lbl,
         )
 
         self._draw_scoreboard_card(cx1, mid_y1, cx2, mid_y2, st, pulse)
@@ -979,10 +992,11 @@ class DuelPanelApp:
                 leds=[
                     ("对端", bool(st and st.get("peer_connected"))),
                     ("桥接", bool(st and st.get("peer_bridge_ok"))),
-                    ("心跳", bool(st and st.get("peer_duel_online"))),
+                    (hb_lbl, bool(st and st.get("peer_duel_online"))),
                 ],
                 is_offline=(st is None or not st.get("peer_connected")),
                 is_peer=True,
+                fit_label=fit_lbl,
             )
 
         # ==========================================================
@@ -1008,9 +1022,10 @@ class DuelPanelApp:
         dy1, dy2 = H - dock_h - 10, H - 10
         self._rr(pad, dy1, W - pad, dy2, r=14, fill=C_CARD, outline=C_BORDER, width=1.2)
 
-        # 按钮 1：自动重定位
+        # 按钮 1：自动重定位 / 锁定对手
         b1_x1, b1_x2 = pad + 10, pad + 150
-        self._draw_dock_btn("reloc", b1_x1, dy1 + 9, b1_x2, dy2 - 9, "◎  自动重定位", "#0369a1", "#38bdf8")
+        reloc_lbl = "◎  锁定对手" if map_free else "◎  自动重定位"
+        self._draw_dock_btn("reloc", b1_x1, dy1 + 9, b1_x2, dy2 - 9, reloc_lbl, "#0369a1", "#38bdf8")
 
         # 按钮 2：拉起/自愈服务
         b2_x1, b2_x2 = b1_x2 + 10, b1_x2 + 166
@@ -1059,6 +1074,7 @@ class DuelPanelApp:
         title: str, accent: str, accent_bg: str,
         online: bool, ready: bool, fit_pct: float, volt: float,
         leds: list[tuple[str, bool]], is_offline: bool, is_peer: bool,
+        fit_label: str = "雷达定位拟合",
     ):
         cv = self.canvas
         bd = accent if ready else C_BORDER
@@ -1076,8 +1092,8 @@ class DuelPanelApp:
             b_txt, b_bg, b_bd, b_fg = "在线待机", accent_bg, accent, accent
         self._draw_pill(x2 - 102, y1 + 14, x2 - 12, y1 + 38, b_txt, b_bg, b_bd, b_fg, font_size=10)
 
-        # 定位拟合度行
-        cv.create_text(x1 + 16, y1 + 60, text="雷达定位拟合", fill=C_TEXT_SUB, anchor="w", font=(FONT_UI, 10))
+        # 定位拟合度 / 锁敌行
+        cv.create_text(x1 + 16, y1 + 60, text=fit_label, fill=C_TEXT_SUB, anchor="w", font=(FONT_UI, 10))
         fit_color = C_GREEN if fit_pct >= 85.0 else (C_AMBER if fit_pct >= 65.0 else C_RED)
         fit_str = f"{fit_pct:.0f}%" if not is_offline else "--"
         cv.create_text(
@@ -1269,7 +1285,11 @@ class DuelPanelApp:
                 cd = float(st.get("countdown_s", 0.0))
                 fill, hi, bd = (C_ORANGE_DEEP, "#fb923c", "#fed7aa")
                 icon, headline = "⏱", f"同步开战倒计时  {cd:.1f}s"
-                sub = "请退至围栏外安全区 · 点击可取消倒计时"
+                sub = (
+                    "请保持周边 1.5m 空旷安全区 · 点击可取消"
+                    if st.get("map_free")
+                    else "请退至围栏外安全区 · 点击可取消倒计时"
+                )
             elif phase in ("ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
                 fill, hi, bd = (C_CYAN_DEEP, "#38bdf8", "#7dd3fc")
                 if phase == "RAISING":
@@ -1294,7 +1314,11 @@ class DuelPanelApp:
                     sub = (
                         "★ 对手已就绪！点击立刻进入 3 秒同步倒计时"
                         if p_ready
-                        else "点击准备，两台机器都点击后 3 秒同步开战"
+                        else (
+                            "两车面对面摆放后点击准备，双方确认即刻开战"
+                            if st.get("map_free")
+                            else "点击准备，两台机器都点击后 3 秒同步开战"
+                        )
                     )
 
         if pressed:

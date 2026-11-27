@@ -28,6 +28,7 @@ from alohamini.schema import BodyVelocity
 from control_msgs.action import FollowJointTrajectory
 from diagnostic_msgs.msg import DiagnosticArray
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
+from nav_msgs.msg import Odometry
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -561,6 +562,114 @@ def detect_opponent_from_scan(
     return (ox, oy, len(best_cluster))
 
 
+def _make_virtual_arena(center_xy: tuple[float, float], axis_yaw: float, size_m: float = 2.8) -> Arena:
+    """在任意空旷平地上以双车中点与连线方向生成隐形安全边界舞台（无需先验地图与 3×3 围栏）。"""
+    half = max(1.6, float(size_m)) / 2.0
+    c, s = math.cos(axis_yaw), math.sin(axis_yaw)
+    origin = (center_xy[0] - half * c + half * s, center_xy[1] - half * s - half * c, axis_yaw)
+    starts = {
+        A: (center_xy[0] - 0.55 * c, center_xy[1] - 0.55 * s, axis_yaw),
+        B: (center_xy[0] + 0.55 * c, center_xy[1] + 0.55 * s, _wrap_angle(axis_yaw + math.pi)),
+    }
+    return Arena(origin=origin, size=(2.0 * half, 2.0 * half), obstacles=(), starts=starts, fingerprint="open_space")
+
+
+def detect_opponent_open_space(
+    my_pose: tuple[float, float, float],
+    bx: np.ndarray,
+    by: np.ndarray,
+    *,
+    prev_opp_xy: tuple[float, float] | None = None,
+    min_r: float = 0.36,
+    max_r: float = 2.60,
+    acq_max_r: float = 2.25,
+    acq_half_fov_deg: float = 65.0,
+    track_gate_m: float = 0.65,
+    cluster_gap: float = 0.22,
+    min_hits: int = 5,
+    min_span: float = 0.12,
+    max_span: float = 0.88,
+    chassis_offset: float = 0.22,
+) -> tuple[float, float, int, float, float] | None:
+    """免建图开放场地纯激光雷达对手识别与连续锁敌（抗展馆围观路人与背景墙干扰）。"""
+    if len(bx) == 0:
+        return None
+    mx, my, myaw = my_pose
+    c, s = math.cos(myaw), math.sin(myaw)
+    r2 = bx * bx + by * by
+    mask = (r2 >= min_r * min_r) & (r2 <= max_r * max_r)
+    if not np.any(mask):
+        return None
+    pts = list(zip(bx[mask].tolist(), by[mask].tolist()))
+    n = len(pts)
+    if n < 4:
+        return None
+
+    gap2 = cluster_gap * cluster_gap
+    visited = [False] * n
+    cands: list[tuple[float, float, int, float, float, float]] = []
+    for i in range(n):
+        if visited[i]:
+            continue
+        comp: list[tuple[float, float]] = []
+        stack = [i]
+        visited[i] = True
+        while stack:
+            u = stack.pop()
+            ux, uy = pts[u]
+            comp.append((ux, uy))
+            for v in range(n):
+                if not visited[v]:
+                    dx = pts[v][0] - ux
+                    dy = pts[v][1] - uy
+                    if dx * dx + dy * dy <= gap2:
+                        visited[v] = True
+                        stack.append(v)
+        if len(comp) < 4:
+            continue
+        xs = [p[0] for p in comp]
+        ys = [p[1] for p in comp]
+        span = math.hypot(max(xs) - min(xs), max(ys) - min(ys))
+        if not (0.08 <= span <= max_span):
+            continue
+        cx_b = sum(xs) / len(comp)
+        cy_b = sum(ys) / len(comp)
+        ray_d = math.hypot(cx_b, cy_b)
+        if ray_d < 1e-4:
+            continue
+        ox_b = cx_b + chassis_offset * (cx_b / ray_d)
+        oy_b = cy_b + chassis_offset * (cy_b / ray_d)
+        ox = mx + c * ox_b - s * oy_b
+        oy = my + s * ox_b + c * oy_b
+        dist = math.hypot(ox_b, oy_b)
+        bearing = math.atan2(oy_b, ox_b)
+        cands.append((ox, oy, len(comp), dist, bearing, span))
+
+    if not cands:
+        return None
+
+    if prev_opp_xy is not None:
+        gated = [
+            item for item in cands
+            if math.hypot(item[0] - prev_opp_xy[0], item[1] - prev_opp_xy[1]) <= track_gate_m
+        ]
+        if gated:
+            best = min(gated, key=lambda item: math.hypot(item[0] - prev_opp_xy[0], item[1] - prev_opp_xy[1]))
+            return (best[0], best[1], best[2], best[3], best[4])
+
+    acq = [
+        item for item in cands
+        if item[2] >= min_hits
+        and item[5] >= min_span
+        and item[3] <= acq_max_r
+        and abs(item[4]) <= math.radians(acq_half_fov_deg)
+    ]
+    if not acq:
+        return None
+    best = min(acq, key=lambda item: item[3] + 0.35 * abs(item[4]))
+    return (best[0], best[1], best[2], best[3], best[4])
+
+
 class OnboardDuelEngine(Node):
     def __init__(self, args):
         super().__init__(f"duel_onboard_{args.robot_id}")
@@ -568,12 +677,19 @@ class OnboardDuelEngine(Node):
         self.robot_id = args.robot_id
         self.peer_id = B if self.robot_id == A else A
         self.standalone = bool(getattr(args, "standalone", False))
+        self.map_free = bool(getattr(args, "no_map", False))
+        self.virtual_size = float(getattr(args, "virtual_size", 2.8) or 2.8)
         self.is_master = self.robot_id == A
 
-        self.arena = Arena.load(args.arena, args.map)
-        self.map_data = _load_map_grid(args.map)
-        sa, sb = self.arena.starts[A], self.arena.starts[B]
-        self.mid = ((sa[0] + sb[0]) / 2.0, (sa[1] + sb[1]) / 2.0)
+        if self.map_free:
+            self.arena = _make_virtual_arena((0.0, 0.0), 0.0, self.virtual_size)
+            self.map_data = None
+            self.mid = (0.0, 0.0)
+        else:
+            self.arena = Arena.load(args.arena, args.map)
+            self.map_data = _load_map_grid(args.map)
+            sa, sb = self.arena.starts[A], self.arena.starts[B]
+            self.mid = ((sa[0] + sb[0]) / 2.0, (sa[1] + sb[1]) / 2.0)
         self.wall_margin = max(args.base_radius, 0.48) + 0.08
         self.rail_margin = max(args.base_radius, 0.48) + 0.03
         self.max_orbit_r = min(
@@ -629,8 +745,8 @@ class OnboardDuelEngine(Node):
             self, FollowJointTrajectory, "/left_arm_controller/follow_joint_trajectory"
         )
 
-        # ROS 发布/订阅/服务（无网独立模式直发 /cmd_vel 过 collision_monitor 硬防撞，不依赖 duel_base 跨网心跳）
-        cmd_topic = "/cmd_vel" if self.standalone else "/cmd_vel_duel"
+        # ROS 发布/订阅/服务（无网/免建图模式直发 /cmd_vel 过 collision_monitor 硬防撞，不依赖 duel_base 跨网心跳）
+        cmd_topic = "/cmd_vel" if (self.standalone or self.map_free) else "/cmd_vel_duel"
         self.cmd_pub = self.create_publisher(Twist, cmd_topic, 1)
         self.initpose_pub = self.create_publisher(PoseWithCovarianceStamped, "/initialpose", 1)
         self.arbiter_cli = self.create_client(SetBool, "/alohamini_duel_base/command_enable")
@@ -639,10 +755,14 @@ class OnboardDuelEngine(Node):
 
         self.tf_buf: Buffer | None = None
         self.tf_listener: TransformListener | None = None
-        if self.standalone:
+        if self.standalone and not self.map_free:
             self.tf_buf = Buffer()
             self.tf_listener = TransformListener(self.tf_buf, self)
             self.create_subscription(PoseWithCovarianceStamped, "/amcl_pose", self._on_amcl_pose, 10)
+        elif self.map_free:
+            self.tf_buf = Buffer()
+            self.tf_listener = TransformListener(self.tf_buf, self)
+            self.create_subscription(Odometry, "/odom", self._on_odom, qos_profile_sensor_data)
         else:
             self.create_subscription(String, "/duel/local_status", self._on_local_status, 10)
             self.create_subscription(PoseStamped, "/opponent/pose", self._on_opponent_pose, 10)
@@ -695,11 +815,13 @@ class OnboardDuelEngine(Node):
         self.vision_opp_shield_ok = False
         self.peer_vision_contact = False
 
-        # 无网纯激光雷达对手追踪、6 层硬安全护盾与独立反应式 AI 状态
+        # 无网/免建图纯激光雷达对手追踪、6 层硬安全护盾与独立反应式 AI 状态
         self.lidar_opp_xy: tuple[float, float] | None = None
         self.lidar_opp_hits = 0
         self.lidar_opp_at = -math.inf
         self.lidar_opp_v_close = 0.0
+        self.lidar_opp_dist = 0.0
+        self.lidar_opp_err_deg = 180.0
         self._prev_opp_dist: float | None = None
         self._prev_opp_at = -math.inf
         self._opp_still_xy: tuple[float, float] | None = None
@@ -711,6 +833,9 @@ class OnboardDuelEngine(Node):
         self._volt_low_since: float = -math.inf
         self._opp_lost_since: float = -math.inf
         self.safety_guard: str = "6层硬安全护盾就绪"
+        self.peer_opp_ok = False
+        self.peer_opp_dist = 0.0
+        self.peer_opp_err_deg = 180.0
         self._sa_state = "orbit"  # orbit | combo | block | counter | reset
         self._sa_state_since = time.monotonic()
         self._sa_rng = random.Random(hash((self.robot_id, time.time_ns())))
@@ -752,7 +877,11 @@ class OnboardDuelEngine(Node):
         # 高层博弈流程状态
         self.phase = "IDLE"  # IDLE | LOCALIZING | READY_WAIT | COUNTDOWN | ARMING | RAISING | FIGHTING | CELEBRATING | STOWING | FINISHED | ESTOP | ERROR
         self.local_ready = False
-        self.last_event = "已就绪，点击「开始博弈」准备开战"
+        self.last_event = (
+            "免建图开放场地模式就绪：将两车面对面摆放后点击「开始博弈」"
+            if self.map_free
+            else "已就绪，点击「开始博弈」准备开战"
+        )
         self.error_msg = ""
         self.match_id = 0
         self.countdown_end = 0.0
@@ -856,6 +985,28 @@ class OnboardDuelEngine(Node):
             self.status_rx_at = now
             self.duel_online = True
 
+    def _on_odom(self, msg: Odometry):
+        p = msg.pose.pose.position
+        q = msg.pose.pose.orientation
+        yaw = _yaw_of(q)
+        if not all(math.isfinite(v) for v in (p.x, p.y, yaw)):
+            return
+        now = time.monotonic()
+        with self.lock:
+            self.local_pose = (float(p.x), float(p.y), yaw)
+            self.status_rx_at = now
+
+    def _recenter_virtual_arena(self, my_pose: tuple[float, float, float], opp_xy: tuple[float, float]):
+        """按当前双车位置动态重置开放场地虚拟安全舞台（无先验地图防跑飞边界）。"""
+        mid = ((my_pose[0] + opp_xy[0]) / 2.0, (my_pose[1] + opp_xy[1]) / 2.0)
+        axis_yaw = math.atan2(opp_xy[1] - my_pose[1], opp_xy[0] - my_pose[0])
+        arena = _make_virtual_arena(mid, axis_yaw, self.virtual_size)
+        self.arena = arena
+        self.mid = mid
+        self.max_orbit_r = min(
+            ORBIT_RADIUS_MAX, max(0.45, _wall_clearance(self.arena, self.mid) - self.wall_margin)
+        )
+
     def _on_local_status(self, msg: String):
         try:
             d = json.loads(msg.data)
@@ -882,6 +1033,59 @@ class OnboardDuelEngine(Node):
                 self.last_scan = msg
                 self.scan_rx_at = now
                 pose = self.local_pose
+            if self.map_free:
+                bx, by = scan_to_base_points(msg, stride=2)
+                r_all = np.hypot(bx, by)
+                ext = r_all >= SA_RAW_SELF_R
+                bx_e, by_e, r_e = bx[ext], by[ext], r_all[ext]
+                intrusion_hits = int(np.sum(r_e < SA_RAW_INTRUSION_M))
+                raw_min = float(np.min(r_e)) if len(r_e) >= 3 else math.inf
+                with self.lock:
+                    prev_xy = (
+                        self.lidar_opp_xy
+                        if (
+                            self.phase in ("COUNTDOWN", "ARMING", "RAISING", "FIGHTING", "CELEBRATING")
+                            and self.lidar_opp_xy is not None
+                            and now - self.lidar_opp_at < 1.8
+                        )
+                        else None
+                    )
+                det = detect_opponent_open_space(pose, bx, by, prev_opp_xy=prev_xy) if pose is not None else None
+                with self.lock:
+                    self._raw_base_pts = (bx_e, by_e)
+                    self._raw_min_r = raw_min
+                    if intrusion_hits >= 5:
+                        self._raw_intrusion_frames += 1
+                    else:
+                        self._raw_intrusion_frames = 0
+                    if det is not None:
+                        ox, oy, hits, _dist_det, bearing = det
+                        if (
+                            self.lidar_opp_xy is not None
+                            and now - self.lidar_opp_at < 0.8
+                            and math.hypot(ox - self.lidar_opp_xy[0], oy - self.lidar_opp_xy[1]) < 0.55
+                        ):
+                            sx = 0.55 * self.lidar_opp_xy[0] + 0.45 * ox
+                            sy = 0.55 * self.lidar_opp_xy[1] + 0.45 * oy
+                        else:
+                            sx, sy = ox, oy
+                        dist_now = math.hypot(sx - pose[0], sy - pose[1])
+                        if self._prev_opp_dist is not None and 0.04 <= now - self._prev_opp_at <= 0.6:
+                            raw_vc = (self._prev_opp_dist - dist_now) / (now - self._prev_opp_at)
+                            self.lidar_opp_v_close = 0.6 * self.lidar_opp_v_close + 0.4 * raw_vc
+                        else:
+                            self.lidar_opp_v_close = 0.0
+                        self._prev_opp_dist = dist_now
+                        self._prev_opp_at = now
+                        self.lidar_opp_xy = (sx, sy)
+                        self.lidar_opp_hits = hits
+                        self.lidar_opp_at = now
+                        self.lidar_opp_dist = dist_now
+                        self.lidar_opp_err_deg = abs(math.degrees(bearing))
+                        self.fit_pct = 100.0
+                    elif now - self.lidar_opp_at >= LIDAR_OPP_STALE_S:
+                        self.fit_pct = 0.0
+                return
             need_fit = pose is not None and (now - self._last_fit_at >= 0.45)
             if need_fit or self.standalone:
                 bx, by = scan_to_base_points(msg, stride=2)
@@ -967,15 +1171,19 @@ class OnboardDuelEngine(Node):
             with self.lock:
                 my_p = self.local_pose
                 opp_xy = (
-                    self.lidar_opp_xy
-                    if self.standalone
+                    (
+                        self.lidar_opp_xy
+                        if (self.lidar_opp_xy is not None and (now - self.lidar_opp_at) < LIDAR_OPP_STALE_S)
+                        else None
+                    )
+                    if (self.standalone or self.map_free)
                     else (
                         self.peer_pose_ros[:2]
                         if (self.peer_pose_ros is not None and now - self.peer_pose_ros_at < 0.8)
                         else (self.peer_pose_udp[:2] if self.peer_pose_udp is not None else None)
                     )
                 )
-                in_active_arms = self.phase in ("RAISING", "FIGHTING", "STOWING")
+                in_active_arms = self.phase in ("RAISING", "FIGHTING", "CELEBRATING", "STOWING")
                 in_fight = self.phase == "FIGHTING"
                 in_combo = self.standalone or self.combat_state in ("combo", "counter")
             if in_active_arms:
@@ -1372,6 +1580,8 @@ class OnboardDuelEngine(Node):
                 self._enter_estop(f"联动急停({self.peer_id}): {reason}", broadcast_peer=False)
 
     def _on_peer_reloc_data(self, msg: dict):
+        if self.map_free or self.map_data is None:
+            return
         req_id = int(msg.get("req_id", 0))
         self._reloc_peer_data = (
             req_id,
@@ -1421,9 +1631,12 @@ class OnboardDuelEngine(Node):
                 self.peer_impact_seq = im_seq
                 self.peer_impact_kind = str(msg.get("im_kind", ""))
                 self.peer_impact_at = now
+            self.peer_opp_ok = bool(msg.get("opp_ok", False))
+            self.peer_opp_dist = float(msg.get("opp_d", 0.0))
+            self.peer_opp_err_deg = float(msg.get("opp_err", 180.0))
 
         req_id = int(msg.get("reloc_req", 0))
-        if req_id > self._reloc_handled_id:
+        if not self.map_free and req_id > self._reloc_handled_id:
             self._compute_local_reloc_modes(req_id)
 
         # B 车镜像 A 车发来的博弈状态
@@ -1432,6 +1645,8 @@ class OnboardDuelEngine(Node):
 
     # ---------------- 分布式重定位 ----------------
     def _compute_local_reloc_modes(self, req_id: int):
+        if self.map_free or self.map_data is None:
+            return
         self._reloc_handled_id = max(self._reloc_handled_id, req_id)
         self._reloc_req_id = max(self._reloc_req_id, req_id)
         with self.lock:
@@ -1460,6 +1675,8 @@ class OnboardDuelEngine(Node):
             self._try_solve_reloc(req_id)
 
     def _try_solve_reloc(self, req_id: int):
+        if self.map_free or self.map_data is None:
+            return
         if not self.is_master or req_id <= self._reloc_done_id:
             return
         if self._reloc_local_data is None or self._reloc_peer_data is None:
@@ -1502,7 +1719,36 @@ class OnboardDuelEngine(Node):
                 self.phase = "READY_WAIT" if self.local_ready else "IDLE"
 
     # ---------------- 外部 HTTP 控制动作 ----------------
+    def _do_map_free_lock(self) -> tuple[bool, str]:
+        with self.lock:
+            scan = self.last_scan
+            pose = self.local_pose
+        if scan is None:
+            return False, "尚未收到本机激光雷达数据，无法锁定对手"
+        if pose is None:
+            return False, "本机里程计尚未就绪，请稍候 1 秒重试"
+        bx, by = scan_to_base_points(scan, stride=1)
+        det = detect_opponent_open_space(pose, bx, by, prev_opp_xy=None)
+        if det is None:
+            return False, "未在前方(0.55~2.25m)发现对手，请将两车面对面摆放后重试"
+        ox, oy, hits, dist_det, bearing = det
+        now = time.monotonic()
+        with self.lock:
+            self.lidar_opp_xy = (ox, oy)
+            self.lidar_opp_hits = hits
+            self.lidar_opp_at = now
+            self.lidar_opp_dist = dist_det
+            self.lidar_opp_err_deg = abs(math.degrees(bearing))
+            self.fit_pct = 100.0
+            self.duel_online = True
+            self._sa_auto_reloc_done = True
+            self._recenter_virtual_arena(pose, (ox, oy))
+            self.last_event = f"已锁定前方对手 ({dist_det:.2f}m, {hits}点)，免建图虚拟舞台({self.virtual_size:.1f}m)就绪！"
+        return True, self.last_event
+
     def _do_standalone_reloc(self) -> tuple[bool, str]:
+        if self.map_free:
+            return self._do_map_free_lock()
         with self.lock:
             scan = self.last_scan
             cur = self.local_pose
@@ -1538,10 +1784,10 @@ class OnboardDuelEngine(Node):
         return True, self.last_event
 
     def trigger_reloc(self) -> dict:
-        if self.phase in ("ARMING", "RAISING", "FIGHTING", "STOWING"):
+        if self.phase in ("ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
             return {"ok": False, "message": "战斗进行中禁止重定位"}
-        if self.standalone:
-            ok, msg = self._do_standalone_reloc()
+        if self.standalone or self.map_free:
+            ok, msg = self._do_map_free_lock() if self.map_free else self._do_standalone_reloc()
             return {"ok": ok, "message": msg}
         self._reloc_req_id = max(self._reloc_req_id, self._reloc_handled_id) + 1
         self._reloc_started_at = time.monotonic()
@@ -1558,7 +1804,9 @@ class OnboardDuelEngine(Node):
                     return {"ok": True, "message": "已在双车同步倒计时中"}
             ok, msg = self._start_standalone_countdown(
                 COUNTDOWN_S,
-                "一键双车同步开战：3 秒倒计时（已通知对端同步启动），请退至围栏外！",
+                "一键双车同步开战：3 秒倒计时（已通知对端同步启动），请保持周边空旷！"
+                if self.map_free
+                else "一键双车同步开战：3 秒倒计时（已通知对端同步启动），请退至围栏外！",
             )
             if ok:
                 ev_id = self._new_ev_id()
@@ -1569,10 +1817,29 @@ class OnboardDuelEngine(Node):
                     immediate=6,
                 )
             return {"ok": ok, "message": msg}
+        if self.map_free:
+            with self.lock:
+                if self.bridge_level != 0 or self.bridge_fault:
+                    return {"ok": False, "message": f"本机桥接未就绪: {self.bridge_msg}"}
+                if 0.0 < self.battery_v < SA_MIN_START_VOLT:
+                    return {"ok": False, "message": f"电池电压过低({self.battery_v:.1f}V < {SA_MIN_START_VOLT:.1f}V)，请先充电"}
+                if self.phase in ("ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
+                    return {"ok": True, "message": "已在博弈中"}
+                if self._raw_intrusion_frames >= 2:
+                    return {"ok": False, "message": "激光检测到贴身障碍(<0.40m)，请清空车周后再开战"}
+            ok, msg = self._do_map_free_lock()
+            if not ok:
+                return {"ok": False, "message": msg}
+            with self.lock:
+                self.error_msg = ""
+                self.local_ready = True
+                self.phase = "READY_WAIT"
+                self.last_event = "已锁定对手并就绪，等待对方点击「开始博弈」..."
+            return {"ok": True, "message": "本机已锁定对手并就绪"}
         with self.lock:
             if self.bridge_level != 0 or self.bridge_fault:
                 return {"ok": False, "message": f"本机桥接未就绪: {self.bridge_msg}"}
-            if self.phase in ("ARMING", "RAISING", "FIGHTING", "STOWING"):
+            if self.phase in ("ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
                 return {"ok": True, "message": "已在博弈中"}
             self.error_msg = ""
             self.local_ready = True
@@ -1632,11 +1899,23 @@ class OnboardDuelEngine(Node):
 
     # ---------------- 主从同步与战斗闭环 ----------------
     def _get_poses(self):
+        now = time.monotonic()
         with self.lock:
+            if self.map_free:
+                my_p = self.local_pose
+                opp_xy = self.lidar_opp_xy
+                opp_fresh = opp_xy is not None and (now - self.lidar_opp_at) < LIDAR_OPP_STALE_S
+                if my_p is None or not opp_fresh:
+                    return None
+                yaw_to_opp = math.atan2(opp_xy[1] - my_p[1], opp_xy[0] - my_p[0])
+                return {
+                    self.robot_id: my_p,
+                    self.peer_id: (opp_xy[0], opp_xy[1], _wrap_angle(yaw_to_opp + math.pi)),
+                }
             pa_or_self = self.local_pose
             peer_p = (
                 self.peer_pose_ros
-                if time.monotonic() - self.peer_pose_ros_at < 0.8
+                if now - self.peer_pose_ros_at < 0.8
                 else self.peer_pose_udp
             )
         if pa_or_self is None or peer_p is None:
@@ -1816,6 +2095,11 @@ class OnboardDuelEngine(Node):
             self._local_enable_now()
         elif m_phase == "RAISING" and prev_phase != "RAISING":
             self._raising_at = now
+            if self.map_free:
+                with self.lock:
+                    p_snap, opp_snap = self.local_pose, self.lidar_opp_xy
+                if p_snap is not None and opp_snap is not None:
+                    self._recenter_virtual_arena(p_snap, opp_snap)
             self._set_arms("SALUTE_UP", "SHIELD_SALUTE", 0.72, force=True)
         elif m_phase == "FIGHTING" and prev_phase != "FIGHTING":
             poses = self._get_poses()
@@ -1912,12 +2196,18 @@ class OnboardDuelEngine(Node):
             poses = self._get_poses()
             if poses is None:
                 self._agent_striking = False
+                self.smoothed_vel = _ramp_velocity(self.smoothed_vel, STOP, dt)
                 self._send_vel(STOP)
+                if self.map_free:
+                    self._set_arms("GUARD", "GUARD", 0.70)
+                    self.combat_state = "idle"
+                    self.safety_guard = "雷达短暂失锁·原地戒备"
+                    self.last_event = "雷达短暂失锁，原地戒备搜寻对手..."
                 return
             my_pose = poses[self.robot_id]
             peer_pose_xy = poses[self.peer_id][:2]
-            opp_age = 0.0
-            v_close = 0.0
+            opp_age = (now - self.lidar_opp_at) if self.map_free else 0.0
+            v_close = self.lidar_opp_v_close if self.map_free else 0.0
             with self.lock:
                 raw_pts = self._raw_base_pts
                 raw_min_r = self._raw_min_r
@@ -2283,7 +2573,7 @@ class OnboardDuelEngine(Node):
                 )
 
         ramped = _ramp_velocity(self.smoothed_vel, desired, dt)
-        if standalone:
+        if standalone or self.map_free:
             gated, guard_reason = apply_standalone_safety_gate(
                 ramped, self.arena, my_pose, peer_pose_xy, raw_pts,
                 max_speed=self.args.speed, max_yaw_speed=self.args.yaw_speed,
@@ -2291,7 +2581,7 @@ class OnboardDuelEngine(Node):
             self.safety_guard = guard_reason
             self.smoothed_vel = gated
             self._send_vel(gated)
-            if self.clash_count >= self.target_clashes or now >= self.match_deadline:
+            if standalone and (self.clash_count >= self.target_clashes or now >= self.match_deadline):
                 self._agent_striking = False
                 self.phase = "CELEBRATING"
                 self.phase_since = now
@@ -2316,7 +2606,11 @@ class OnboardDuelEngine(Node):
             yaw_ab = math.atan2(pb[1] - pa[1], pb[0] - pa[0])
             yaw_ba = _wrap_angle(yaw_ab + math.pi)
             err_a = abs(math.degrees(_wrap_angle(yaw_ab - pa[2])))
-            err_b = abs(math.degrees(_wrap_angle(yaw_ba - pb[2])))
+            err_b = (
+                self.peer_opp_err_deg
+                if (self.map_free and self.peer_opp_ok)
+                else abs(math.degrees(_wrap_angle(yaw_ba - pb[2])))
+            )
 
             a_stk = self._agent_striking
             b_stk = self.peer_striking
@@ -2408,7 +2702,15 @@ class OnboardDuelEngine(Node):
 
     def _tick_standalone(self, now: float, dt: float):
         """100% 雷达自主博弈主循环（零 Wi-Fi 心跳依赖 + 一键同步起停 + 6 层硬安全护盾）。"""
-        self._refresh_standalone_tf_pose(now)
+        if self.map_free:
+            with self.lock:
+                self.duel_online = (
+                    self.local_pose is not None
+                    and (now - self.status_rx_at) < SA_POSE_TIMEOUT_S
+                    and (now - self.scan_rx_at) < SA_SCAN_TIMEOUT_S
+                )
+        else:
+            self._refresh_standalone_tf_pose(now)
         # 推进极轻量起停事件的短突发补发（0.4s @ 20Hz，防办公 Wi-Fi 单包丢包）
         if self._sa_tx_burst is not None:
             payload, until_t, next_t = self._sa_tx_burst
@@ -2420,8 +2722,13 @@ class OnboardDuelEngine(Node):
                 self._udp_send(payload, broadcast=True)
                 self._sa_tx_burst = (payload, until_t, now + 0.05)
 
-        # 启动后首次收到雷达扫描时自动做一次单车重定位，开屏即绿
-        if not self._sa_auto_reloc_done and self.last_scan is not None and self.phase == "IDLE":
+        # 启动后首次收到雷达扫描时自动做一次单车重定位/对手锁定，开屏即绿
+        if (
+            not self._sa_auto_reloc_done
+            and self.last_scan is not None
+            and (not self.map_free or self.local_pose is not None)
+            and self.phase == "IDLE"
+        ):
             self._do_standalone_reloc()
 
         # ---------- Layer 3: 全程实时硬安全看门狗 ----------
@@ -2433,15 +2740,15 @@ class OnboardDuelEngine(Node):
                 self._enter_estop(f"激光雷达数据中断(>{SA_SCAN_TIMEOUT_S:.2f}s)，安全急停", broadcast_peer=True)
                 return
             if now - self.status_rx_at > SA_POSE_TIMEOUT_S:
-                self._enter_estop(f"AMCL 定位超时(>{SA_POSE_TIMEOUT_S:.2f}s)，安全急停", broadcast_peer=True)
+                self._enter_estop(f"定位/里程计超时(>{SA_POSE_TIMEOUT_S:.2f}s)，安全急停", broadcast_peer=True)
                 return
-            # 360° 原始激光紧急贴身入侵保护（完全不依赖 AMCL，防人手/人腿/贴死碰撞）
+            # 360° 原始激光紧急贴身入侵保护（防人手/人腿/贴死碰撞）
             if self.phase == "FIGHTING" and self._raw_intrusion_frames >= 2:
                 self._enter_estop(f"激光检测到贴身障碍(<{SA_RAW_INTRUSION_M:.2f}m)，紧急停机", broadcast_peer=True)
                 return
-            # AMCL 围栏定位漂移保护（防止定位跑偏后把围栏墙误认对手或退撞围栏）
+            # AMCL 围栏定位漂移保护（仅在有先验地图围栏模式下启用）
             if self.phase == "FIGHTING":
-                if self.fit_pct < SA_MIN_FIT_PCT:
+                if (not self.map_free) and self.fit_pct < SA_MIN_FIT_PCT:
                     if self._fit_low_since < 0:
                         self._fit_low_since = now
                     elif now - self._fit_low_since >= SA_FIT_DRIFT_GRACE_S:
@@ -2563,6 +2870,15 @@ class OnboardDuelEngine(Node):
             self._tick_standalone(now, dt)
             return
 
+        if self.map_free:
+            with self.lock:
+                self.duel_online = (
+                    self.local_pose is not None
+                    and (now - self.status_rx_at) < SA_POSE_TIMEOUT_S
+                    and (now - self.scan_rx_at) < SA_SCAN_TIMEOUT_S
+                )
+                self.motion_enabled = self.actuator_enabled
+
         # 检查本地硬件桥接故障（战斗中立即双向急停）
         if self.phase in ("ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
             if self.bridge_fault:
@@ -2571,6 +2887,25 @@ class OnboardDuelEngine(Node):
             if now - self.peer_rx_at > PEER_STALE_S:
                 self._enter_estop("Wi-Fi 对端心跳超时，双车自动停机", broadcast_peer=True)
                 return
+            if self.map_free:
+                if now - self.scan_rx_at > SA_SCAN_TIMEOUT_S:
+                    self._enter_estop(f"激光雷达数据中断(>{SA_SCAN_TIMEOUT_S:.2f}s)，安全急停", broadcast_peer=True)
+                    return
+                if now - self.status_rx_at > SA_POSE_TIMEOUT_S:
+                    self._enter_estop(f"里程计超时(>{SA_POSE_TIMEOUT_S:.2f}s)，安全急停", broadcast_peer=True)
+                    return
+                if self.phase == "FIGHTING" and self._raw_intrusion_frames >= 2:
+                    self._enter_estop(f"激光检测到贴身障碍(<{SA_RAW_INTRUSION_M:.2f}m)，紧急停机", broadcast_peer=True)
+                    return
+                if self.phase == "FIGHTING":
+                    if 0.0 < self.battery_v < SA_MIN_RUN_VOLT:
+                        if self._volt_low_since < 0:
+                            self._volt_low_since = now
+                        elif now - self._volt_low_since >= 1.5:
+                            self._enter_estop(f"电量过低({self.battery_v:.1f}V)，安全停机", broadcast_peer=True)
+                            return
+                    else:
+                        self._volt_low_since = -math.inf
 
         # 重定位超时兜底
         if self.phase == "LOCALIZING" and now - self._reloc_started_at > 6.0:
@@ -2624,7 +2959,11 @@ class OnboardDuelEngine(Node):
                 self.impact_count = 0
                 self.last_impact_at = -math.inf
                 self.peer_impact_at = -math.inf
-                self.last_event = "双方就绪！3 秒后同步开战，请退至围栏外！"
+                self.last_event = (
+                    "双方锁定完成！3 秒后同步开战，请保持安全距离！"
+                    if self.map_free
+                    else "双方就绪！3 秒后同步开战，请退至围栏外！"
+                )
 
             elif self.phase == "COUNTDOWN":
                 if not (self.local_ready and self.peer_ready):
@@ -2647,6 +2986,11 @@ class OnboardDuelEngine(Node):
                     self.phase = "RAISING"
                     self.phase_since = now
                     self._raising_at = now
+                    if self.map_free:
+                        with self.lock:
+                            p_snap, opp_snap = self.local_pose, self.lidar_opp_xy
+                        if p_snap is not None and opp_snap is not None:
+                            self._recenter_virtual_arena(p_snap, opp_snap)
                     self._set_arms("SALUTE_UP", "SHIELD_SALUTE", 0.72, force=True)
                     self.last_event = "🤺 双车面对面亮剑敬礼！准备入架！"
                 elif now - self.phase_since > 4.0:
@@ -2753,6 +3097,9 @@ class OnboardDuelEngine(Node):
                 "v_hit": self.vision_contact and self._vision_fresh(now),
                 "v_open": self.vision_open_side,
                 "v_sh": self.vision_opp_shield_ok,
+                "opp_ok": self.lidar_opp_xy is not None and (now - self.lidar_opp_at) < LIDAR_OPP_STALE_S,
+                "opp_d": round(self.lidar_opp_dist, 3),
+                "opp_err": round(self.lidar_opp_err_deg, 1),
             }
             if self.is_master and self.match_id > 0:
                 pkt["match"] = {
@@ -2780,6 +3127,7 @@ class OnboardDuelEngine(Node):
                 )
                 return {
                     "standalone": True,
+                    "map_free": self.map_free,
                     "robot_id": self.robot_id,
                     "peer_id": self.peer_id,
                     "peer_ip": "免联网·纯雷达",
@@ -2836,12 +3184,21 @@ class OnboardDuelEngine(Node):
         poses = self._get_poses()
         dist = round(math.dist(poses[A][:2], poses[B][:2]), 3) if poses else None
         with self.lock:
+            opp_ok = (
+                self.lidar_opp_xy is not None and (now - self.lidar_opp_at) < LIDAR_OPP_STALE_S
+                if self.map_free
+                else (poses is not None)
+            )
             return {
                 "standalone": False,
+                "map_free": self.map_free,
                 "robot_id": self.robot_id,
                 "peer_id": self.peer_id,
                 "peer_ip": self.peer_ip,
                 "peer_connected": (now - self.peer_rx_at) < PEER_STALE_S,
+                "opp_detected": opp_ok,
+                "opp_hits": self.lidar_opp_hits if (self.map_free and opp_ok) else 0,
+                "safety_guard": self.safety_guard,
                 "duel_base_online": self.duel_online,
                 "peer_duel_online": self.peer_duel_online,
                 "bridge_ok": self.bridge_level == 0 and not self.bridge_fault,
@@ -2935,8 +3292,10 @@ def _start_http_server(engine: OnboardDuelEngine, port: int):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--robot-id", choices=ROBOT_IDS, required=True)
-    parser.add_argument("--arena", type=Path, required=True)
-    parser.add_argument("--map", type=Path, required=True)
+    parser.add_argument("--arena", type=Path, default=None)
+    parser.add_argument("--map", type=Path, default=None)
+    parser.add_argument("--no-map", action="store_true", help="免建图开放场地模式（不需要 3x3 围栏与先验地图）")
+    parser.add_argument("--virtual-size", type=float, default=2.8, help="免建图虚拟安全舞台边长(m)")
     parser.add_argument("--peer-ip", default="")
     parser.add_argument("--udp-port", type=int, default=5595)
     parser.add_argument("--vision-port", type=int, default=5596)
@@ -2949,6 +3308,8 @@ def main(argv=None):
     parser.add_argument("--arms", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--standalone", action="store_true", help="100% 免联网纯激光雷达自主博弈模式")
     args = parser.parse_args(remove_ros_args()[1:] if argv is None else argv)
+    if not args.no_map and (args.arena is None or args.map is None):
+        parser.error("有图模式必须提供 --arena 和 --map（或传入 --no-map 启用免建图模式）")
 
     rclpy.init()
     engine = OnboardDuelEngine(args)

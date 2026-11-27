@@ -114,14 +114,27 @@ elif ! ss -tln 2>/dev/null | grep -q ':5555 '; then
   done
 fi
 
-# 4. 运行模式：默认 STANDALONE=0（双车联机主从仲裁版，自动适配 10.42.0.* 热点直连或 192.168.3.* 局域网）
+# 4. 运行模式：默认 MAP_FREE=1（免建图开放场地，不依赖 3x3 围栏与先验地图，仅凭纯里程计+雷达锁敌+Wi-Fi同步即可博弈）
+MAP_FREE="${MAP_FREE:-1}"
+VIRTUAL_SIZE="${VIRTUAL_SIZE:-2.8}"
 STANDALONE="${STANDALONE:-0}"
+
+if [ "$MAP_FREE" = "1" ]; then
+  USE_MAP="false"
+  MAP_LAUNCH_ARGS="use_map:=false"
+  ONBOARD_MAP_ARGS="--no-map --virtual-size ${VIRTUAL_SIZE}"
+else
+  USE_MAP="true"
+  MAP_LAUNCH_ARGS="use_map:=true map:=/field/map.yaml arena:=/field/arena.yaml"
+  ONBOARD_MAP_ARGS="--arena /field/arena.yaml --map /field/map.yaml"
+fi
+
 if [ "$STANDALONE" = "1" ]; then
   BIND_IP="127.0.0.1"
   PEER_IP="127.0.0.1"
   START_BASE="false"
-  EXTRA_DUEL_ARGS="--standalone"
-  log "运行模式：100% 免联网纯激光雷达独立博弈 (start_base=false)"
+  EXTRA_DUEL_ARGS="--standalone ${ONBOARD_MAP_ARGS}"
+  log "运行模式：100% 免联网纯激光雷达独立博弈 (start_base=false, map_free=${MAP_FREE})"
 else
   LOCAL_WLAN_IP=$(ip -4 -o addr show wlan0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1 || true)
   BIND_IP="${LOCAL_WLAN_IP:-0.0.0.0}"
@@ -135,13 +148,21 @@ else
     PEER_IP="${DEFAULT_PEER_IP}"
     LINK_TIMEOUT="${LINK_TIMEOUT:-0.45}"
   fi
-  START_BASE="true"
-  EXTRA_DUEL_ARGS=""
-  log "运行模式：Wi-Fi 双车联机 wlan0=$BIND_IP -> peer=$PEER_IP (ports ${BIND_PORT}<->${PEER_PORT}, duel_udp=${DUEL_UDP_PORT}, link_timeout=${LINK_TIMEOUT})"
+  if [ "$MAP_FREE" = "1" ]; then
+    START_BASE="false"
+    EXTRA_DUEL_ARGS="${ONBOARD_MAP_ARGS}"
+    log "运行模式：免建图开放场地 Wi-Fi 双车联机 wlan0=$BIND_IP -> peer=$PEER_IP (duel_udp=${DUEL_UDP_PORT}, virtual_arena=${VIRTUAL_SIZE}m)"
+  else
+    START_BASE="true"
+    EXTRA_DUEL_ARGS="${ONBOARD_MAP_ARGS}"
+    log "运行模式：Wi-Fi 双车联机 wlan0=$BIND_IP -> peer=$PEER_IP (ports ${BIND_PORT}<->${PEER_PORT}, duel_udp=${DUEL_UDP_PORT}, link_timeout=${LINK_TIMEOUT})"
+  fi
 fi
 
 # 5. 启动端侧 ROS 2 Humble 控制栈 + 博弈引擎（同容器、走 lo 回环）
 sudo docker rm -f "$STACK_NAME" >/dev/null 2>&1 || true
+DOCKER_EXTRA_ARGS=()
+[ -d "$ONBOARD_DIR/field" ] && DOCKER_EXTRA_ARGS+=(-v "$ONBOARD_DIR/field:/field:ro")
 sudo docker run -d \
   --init \
   --name "$STACK_NAME" \
@@ -151,7 +172,7 @@ sudo docker run -d \
   -v "$ONBOARD_DIR/overlay_install:/tmp/m4-overlay/install:ro" \
   -v "$ONBOARD_DIR/meshes:/tmp/duel-colcon/install/alohamini_core/local/lib/python3.10/dist-packages/alohamini/_assets/alohamini2edu/meshes/visual:ro" \
   -v "$ONBOARD_DIR/calibration:/calibration:ro" \
-  -v "$ONBOARD_DIR/field:/field:ro" \
+  "${DOCKER_EXTRA_ARGS[@]}" \
   -e "ROS_DOMAIN_ID=${ROS_DOMAIN_ID}" \
   -e "ROS_LOCALHOST_ONLY=0" \
   -e "RMW_IMPLEMENTATION=rmw_cyclonedds_cpp" \
@@ -165,7 +186,7 @@ source /tmp/m4-overlay/install/local_setup.bash
 ros2 run tf2_ros static_transform_publisher --x 0.20 --z 0.12 --yaw 3.141592653589793 --frame-id base_link --child-frame-id laser_frame &
 ros2 run tf2_ros static_transform_publisher --x 0.0 --y 0.0 --z 0.0 --frame-id base_link --child-frame-id imu_link &
 ros2 launch alohamini_duel duel_hw.launch.py \
-  robot_id:=${ROBOT_ID} map:=/field/map.yaml arena:=/field/arena.yaml \
+  robot_id:=${ROBOT_ID} ${MAP_LAUNCH_ARGS} \
   host:=127.0.0.1 peer_ip:=${PEER_IP} bind_ip:=${BIND_IP} bind_port:=${BIND_PORT} peer_port:=${PEER_PORT} \
   start_base:=${START_BASE} start_sensors:=false referee_status:=true use_nav2:=false use_rviz:=false base_only:=false \
   ekf_params:=/tmp/m4-overlay/install/alohamini_duel/share/alohamini_duel/config/ekf_duel.yaml \
@@ -177,8 +198,6 @@ ros2 service call /lifecycle_manager_collision_monitor/manage_nodes nav2_msgs/sr
 ros2 service call /lifecycle_manager_collision_monitor/manage_nodes nav2_msgs/srv/ManageLifecycleNodes '{command: 0}' >/dev/null 2>&1 || true
 exec python3 -u -m alohamini_duel.onboard_duel \
   --robot-id ${ROBOT_ID} \
-  --arena /field/arena.yaml \
-  --map /field/map.yaml \
   --peer-ip ${PEER_IP} \
   --udp-port ${DUEL_UDP_PORT:-5595} \
   --vision-port ${VISION_UDP_PORT:-5596} \
