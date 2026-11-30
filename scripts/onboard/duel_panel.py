@@ -129,8 +129,30 @@ class SoundFX:
         self.voices: dict[str, Path] = {}
         self._last_at: dict[str, float] = {}
         self._voice_proc: subprocess.Popen | None = None
+        self._boost_system_volume()
         self._generate_all()
         self._scan_voices()
+
+    @staticmethod
+    def _boost_system_volume():
+        """拉满宿主机 PipeWire/ALSA 扬声器输出音量，防止默认 40% 音量导致展厅听不清。"""
+        wpctl = shutil.which("wpctl")
+        if wpctl:
+            for args in (
+                [wpctl, "set-mute", "@DEFAULT_AUDIO_SINK@", "0"],
+                [wpctl, "set-volume", "@DEFAULT_AUDIO_SINK@", "1.20"],
+            ):
+                try:
+                    subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1.5, check=False)
+                except Exception:
+                    pass
+            return
+        amixer = shutil.which("amixer")
+        if amixer:
+            try:
+                subprocess.run([amixer, "sset", "Master", "100%", "unmute"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1.5, check=False)
+            except Exception:
+                pass
 
     def _scan_voices(self):
         self.voices.clear()
@@ -190,7 +212,7 @@ class SoundFX:
                 phases[idx] += 2.0 * math.pi * freq / sr
             if i < noise_n:
                 sig += 0.34 * (1.0 - i / float(noise_n)) * rng.uniform(-1.0, 1.0)
-            out.append(max(-0.95, min(0.95, 0.85 * atk * sig)))
+            out.append(max(-0.96, min(0.96, 1.15 * atk * sig)))
         return cls._pack_samples(out)
 
     @classmethod
@@ -208,14 +230,14 @@ class SoundFX:
             t = i / float(sr)
             u = i / float(n)
             f_body = 155.0 + (92.0 - 155.0) * min(1.0, u * 1.6)
-            body = 0.56 * math.exp(-14.0 * t) * math.sin(p_body)
-            scrape = 0.20 * math.exp(-20.0 * t) * (math.sin(p_m1) + 0.6 * math.sin(p_m2))
+            body = 0.72 * math.exp(-14.0 * t) * math.sin(p_body)
+            scrape = 0.26 * math.exp(-20.0 * t) * (math.sin(p_m1) + 0.6 * math.sin(p_m2))
             p_body += 2.0 * math.pi * f_body / sr
             p_m1 += 2.0 * math.pi * 2180.0 / sr
             p_m2 += 2.0 * math.pi * 3290.0 / sr
-            burst = 0.22 * (1.0 - i / float(noise_n)) * rng.uniform(-1.0, 1.0) if i < noise_n else 0.0
+            burst = 0.28 * (1.0 - i / float(noise_n)) * rng.uniform(-1.0, 1.0) if i < noise_n else 0.0
             atk = min(1.0, i / max(1.0, 0.003 * sr))
-            out.append(max(-0.95, min(0.95, atk * (body + scrape + burst))))
+            out.append(max(-0.96, min(0.96, atk * (body + scrape + burst))))
         return cls._pack_samples(out)
 
     @classmethod
@@ -250,48 +272,48 @@ class SoundFX:
     def _generate_all(self):
         try:
             self.out_dir.mkdir(parents=True, exist_ok=True)
-            self._write_wav("beep", self._synth([(880.0, 880.0, 0.09, 0.45)]))
+            self._write_wav("beep", self._synth([(880.0, 880.0, 0.09, 0.78)]))
             self._write_wav(
                 "salute",
                 self._synth_chord_seq([
-                    ([523.25, 659.25], 0.13, 0.48),
-                    ([659.25, 783.99], 0.13, 0.52),
-                    ([783.99, 1046.5], 0.24, 0.58),
+                    ([523.25, 659.25], 0.13, 0.80),
+                    ([659.25, 783.99], 0.13, 0.84),
+                    ([783.99, 1046.5], 0.24, 0.90),
                 ]),
             )
-            self._write_wav("start", self._synth([(660.0, 660.0, 0.08, 0.48), (1320.0, 1320.0, 0.16, 0.58)]))
+            self._write_wav("start", self._synth([(660.0, 660.0, 0.08, 0.80), (1320.0, 1320.0, 0.16, 0.90)]))
             self._write_wav("clash", self._synth_metal_clash(0.28))
             self._write_wav("block", self._synth_shield_block(0.22))
-            self._write_wav("score", self._synth([(880.0, 880.0, 0.09, 0.48), (1175.0, 1175.0, 0.14, 0.58)]))
+            self._write_wav("score", self._synth([(880.0, 880.0, 0.09, 0.80), (1175.0, 1175.0, 0.14, 0.90)]))
             self._write_wav(
                 "victory",
                 self._synth_chord_seq([
-                    ([523.25, 659.25], 0.11, 0.50),
-                    ([659.25, 783.99], 0.11, 0.52),
-                    ([783.99, 987.77], 0.12, 0.55),
-                    ([1046.5, 1318.5, 1567.98], 0.30, 0.62),
+                    ([523.25, 659.25], 0.11, 0.82),
+                    ([659.25, 783.99], 0.11, 0.84),
+                    ([783.99, 987.77], 0.12, 0.88),
+                    ([1046.5, 1318.5, 1567.98], 0.30, 0.92),
                 ]),
             )
             self._write_wav(
                 "bow",
                 self._synth_chord_seq([
-                    ([587.33], 0.14, 0.44),
-                    ([523.25], 0.15, 0.42),
-                    ([392.00, 493.88], 0.24, 0.45),
+                    ([587.33], 0.14, 0.78),
+                    ([523.25], 0.15, 0.76),
+                    ([392.00, 493.88], 0.24, 0.80),
                 ]),
             )
             self._write_wav(
                 "draw",
                 self._synth_chord_seq([
-                    ([523.25, 659.25, 783.99], 0.16, 0.50),
-                    ([587.33, 783.99, 987.77], 0.24, 0.52),
+                    ([523.25, 659.25, 783.99], 0.16, 0.82),
+                    ([587.33, 783.99, 987.77], 0.24, 0.86),
                 ]),
             )
             self._write_wav(
                 "finish",
-                self._synth([(523.0, 523.0, 0.11, 0.48), (659.0, 659.0, 0.11, 0.50), (1046.0, 1046.0, 0.20, 0.60)]),
+                self._synth([(523.0, 523.0, 0.11, 0.80), (659.0, 659.0, 0.11, 0.84), (1046.0, 1046.0, 0.20, 0.92)]),
             )
-            self._write_wav("estop", self._synth([(420.0, 420.0, 0.11, 0.55), (320.0, 320.0, 0.15, 0.60)]))
+            self._write_wav("estop", self._synth([(420.0, 420.0, 0.11, 0.86), (320.0, 320.0, 0.15, 0.92)]))
         except Exception:
             self.files.clear()
 
