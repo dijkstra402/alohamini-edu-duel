@@ -95,6 +95,8 @@ PEER_STALE_S = 3.5
 COUNTDOWN_S = 3.0
 RAISING_CEREMONY_S = 3.60
 CELEBRATING_CEREMONY_S = 5.40
+AUTO_LOOP_REST_S = 25.0
+AUTO_LOOP_MIN_VOLT = 10.8
 LIDAR_OPP_STALE_S = 1.2
 # 无网单机 6 层硬安全常量（均在 base_link 坐标系校验）
 SA_LOOKAHEAD_S = 0.25
@@ -976,6 +978,13 @@ class OnboardDuelEngine(Node):
         self._stop_futs = []
         self._recoil_until: float = 0.0
         self._recoil_mode: str = ""
+        self._react_until: float = 0.0
+        self._react_mode: str = ""
+        self.auto_loop_enabled: bool = False
+        self._auto_loop_next_at: float = 0.0
+        self._auto_loop_launch: bool = False
+        self._auto_loop_wait_reason: str = ""
+        self._peer_auto_loop_rem_s: float = 0.0
         self._arm_target_r: tuple[float, ...] | None = None
         self._arm_target_l: tuple[float, ...] | None = None
         self._arm_target_due_at: float = 0.0
@@ -1401,6 +1410,7 @@ class OnboardDuelEngine(Node):
                 "REST",
                 "SHIELD_WIDE",
                 "UNHOOK_SHIELD",
+                "SHIELD_FLINCH",
                 "SHIELD_SALUTE",
                 "SHIELD_TAUNT",
                 "SHIELD_VICTORY",
@@ -1548,6 +1558,8 @@ class OnboardDuelEngine(Node):
             self.peer_rx_at = now
             if mtype == "estop":
                 self._enter_estop(f"收到 {self.peer_id} 广播急停信号", broadcast_peer=False)
+            elif mtype == "auto_loop":
+                self._apply_auto_loop_flag(bool(msg.get("enabled", False)), now)
             elif mtype == "reloc_data":
                 self._on_peer_reloc_data(msg)
             elif mtype == "reloc_result":
@@ -2028,6 +2040,27 @@ class OnboardDuelEngine(Node):
             return {"ok": True, "message": "已同步取消双车倒计时"}
         return self.trigger_estop("用户取消，执行安全急停")
 
+    def _apply_auto_loop_flag(self, enabled: bool, now: float) -> None:
+        with self.lock:
+            self.auto_loop_enabled = bool(enabled)
+            if self.auto_loop_enabled:
+                if self.is_master and self.phase == "FINISHED" and self._auto_loop_next_at <= 0.0:
+                    self._auto_loop_next_at = now + AUTO_LOOP_REST_S
+                self._auto_loop_wait_reason = ""
+            else:
+                self._auto_loop_next_at = 0.0
+                self._auto_loop_launch = False
+                self._auto_loop_wait_reason = ""
+                self._peer_auto_loop_rem_s = 0.0
+
+    def set_auto_loop(self, enabled: bool) -> dict:
+        now = time.monotonic()
+        flag = bool(enabled)
+        self._apply_auto_loop_flag(flag, now)
+        for _ in range(3):
+            self._udp_send({"t": "auto_loop", "rid": self.robot_id, "enabled": flag})
+        return {"ok": True, "auto_loop_enabled": self.auto_loop_enabled}
+
     def trigger_estop(self, reason: str = "屏幕急停按钮触发") -> dict:
         self._enter_estop(reason, broadcast_peer=True)
         return {"ok": True, "message": "已执行双车急停"}
@@ -2041,6 +2074,11 @@ class OnboardDuelEngine(Node):
         self._local_disable_now()
         with self.lock:
             self.local_ready = False
+            self.auto_loop_enabled = False
+            self._auto_loop_next_at = 0.0
+            self._auto_loop_launch = False
+            self._auto_loop_wait_reason = ""
+            self._peer_auto_loop_rem_s = 0.0
             self.phase = "ESTOP"
             self.last_event = f"【急停】{reason}"
             self.error_msg = reason
@@ -2091,9 +2129,62 @@ class OnboardDuelEngine(Node):
         self._agent_anchor_xy = None
         self._recoil_until = 0.0
         self._recoil_mode = ""
+        self._react_until = 0.0
+        self._react_mode = ""
         self._stall_since = None
         self.combat_state = self._agent_state
         self.dynamic_strike_pose = ""
+
+    def _trigger_combat_reaction(self, now: float, *, winner: str, was_block: bool) -> None:
+        """命中/格挡瞬间触发 0.28~0.38s 情绪微动作反馈（紧急脱钩优先）。"""
+        if now < self._recoil_until or self.phase != "FIGHTING":
+            return
+        if winner == self.robot_id and was_block:
+            self._react_mode = "jar"
+            self._react_until = now + 0.28
+            self._set_arms("GUARD", "SHIELD_JAR", 0.22, force=True)
+        elif winner != self.robot_id and not was_block:
+            self._react_mode = "flinch"
+            self._react_until = now + 0.38
+            self._set_arms("HIT_FLINCH", "SHIELD_FLINCH", 0.26, force=True)
+
+    def _begin_master_countdown(self, now: float, *, auto_loop: bool, event_text: str) -> None:
+        self.match_id += 1
+        self.local_ready = True
+        self._auto_loop_launch = bool(auto_loop)
+        self.phase = "COUNTDOWN"
+        self.phase_since = now
+        self.countdown_end = now + COUNTDOWN_S
+        self.scores = {A: 0, B: 0}
+        self.clash_count = 0
+        self.attacker, self.defender = B, A
+        self.streak = 0
+        self.orbit_dir = 1.0
+        self.feint_side = 1.0
+        self.def_dodge_side = 0.0
+        self.bash_until = -math.inf
+        self.last_clash_at = -math.inf
+        self._sync_counter_seq = 0
+        self.smoothed_vel = STOP
+        self.stall_det.reset()
+        self.escape_until = -math.inf
+        self._last_arms = (None, None)
+        self.combo_name = "pierce_lunge"
+        self.combo_idx = 0
+        self.combo_step_since = now
+        self._master_aim_ready = False
+        self.dynamic_strike_pose = ""
+        self._in_pursuit = False
+        self._reset_target_s = 0.95
+        self._ref_clash_seq = 0
+        self._applied_ref_clash_seq = 0
+        self._ref_last_winner = ""
+        self._ref_last_was_block = False
+        self._ref_last_event = event_text if auto_loop else ""
+        self.impact_count = 0
+        self.last_impact_at = -math.inf
+        self.peer_impact_at = -math.inf
+        self.last_event = event_text
 
     def _face_peer_yaw_vel(self, now: float, *, standalone: bool) -> BodyVelocity:
         """仪式期间原地转向面向对手（纯旋转零平移，不侵入安全间距）。"""
@@ -2215,6 +2306,7 @@ class OnboardDuelEngine(Node):
             return
         if mid > self.match_id and m_phase == "COUNTDOWN":
             self.match_id = mid
+            self.local_ready = True
             self.scores = {A: 0, B: 0}
             self.clash_count = 0
             self.last_clash_at = -math.inf
@@ -2252,6 +2344,11 @@ class OnboardDuelEngine(Node):
             if self._agent_state in ("aim_lock", "combo", "counter"):
                 rew = 1.0 if rwin == self.robot_id else (0.15 if rblk else 0.30)
                 self.bandit.record_outcome(self._agent_combo_name, rew)
+            self._trigger_combat_reaction(now, winner=rwin, was_block=rblk)
+        if "al" in m:
+            self.auto_loop_enabled = bool(m.get("al", False))
+            self._peer_auto_loop_rem_s = float(m.get("al_rem", 0.0) or 0.0)
+            self._auto_loop_wait_reason = str(m.get("al_w", "") or "")
         ev = m.get("ev")
         if ev:
             self.last_event = ev
@@ -2418,6 +2515,8 @@ class OnboardDuelEngine(Node):
                 self._agent_pursuit_count = 0
                 self._agent_dynamic_strike = ""
                 self._agent_reset_dur = max(0.55, (self._recoil_until - now) + 0.15)
+        elif now < self._react_until:
+            self._agent_striking = False
         elif st == "approach":
             self._set_arms("GUARD", pref_guard, 0.85)
             if dist <= ENGAGE_DIST + 0.14 or elapsed >= 3.2:
@@ -2675,7 +2774,8 @@ class OnboardDuelEngine(Node):
                     peer_pose_xy[1] - 1.28 * uy + open_side * 0.28 * ly,
                 )
         else:  # orbit
-            self._set_arms("HIGH_READY" if self.robot_id == B else "GUARD", pref_guard, 0.72)
+            if now >= self._react_until:
+                self._set_arms("HIGH_READY" if self.robot_id == B else "GUARD", pref_guard, 0.72)
             fw = self._agent_footwork
             if fw == "bait_pause":
                 if dist > 1.34:
@@ -2692,6 +2792,13 @@ class OnboardDuelEngine(Node):
                     peer_pose_xy[0] - 1.20 * ux + self._agent_orbit_dir * 0.28 * lx,
                     peer_pose_xy[1] - 1.20 * uy + self._agent_orbit_dir * 0.28 * ly,
                 )
+
+        if now >= self._recoil_until and now < self._react_until:
+            if self._react_mode == "flinch":
+                back_d = max(dist + 0.10, 1.16)
+                raw_goal = (peer_pose_xy[0] - back_d * ux, peer_pose_xy[1] - back_d * uy)
+            elif self._react_mode == "jar":
+                raw_goal = (my_pose[0], my_pose[1])
 
         min_sep = SA_HARD_SEP_M + 0.03 if standalone else MIN_SAFE_SEP
         if dist < min_sep:
@@ -2832,6 +2939,7 @@ class OnboardDuelEngine(Node):
                     if self._agent_state in ("aim_lock", "combo", "counter"):
                         rew = 1.0 if winner == A else (0.15 if was_block else 0.30)
                         self.bandit.record_outcome(self._agent_combo_name, rew)
+                    self._trigger_combat_reaction(now, winner=winner, was_block=was_block)
 
         if self.clash_count >= self.target_clashes or now >= self.match_deadline:
             self._agent_striking = False
@@ -3099,54 +3207,28 @@ class OnboardDuelEngine(Node):
                 and self.peer_duel_online
                 and self._get_poses() is not None
             ):
-                self.match_id += 1
-                self.phase = "COUNTDOWN"
-                self.phase_since = now
-                self.countdown_end = now + COUNTDOWN_S
-                self.scores = {A: 0, B: 0}
-                self.clash_count = 0
-                self.attacker, self.defender = B, A
-                self.streak = 0
-                self.orbit_dir = 1.0
-                self.feint_side = 1.0
-                self.def_dodge_side = 0.0
-                self.bash_until = -math.inf
-                self.last_clash_at = -math.inf
-                self._sync_counter_seq = 0
-                self.smoothed_vel = STOP
-                self.stall_det.reset()
-                self.escape_until = -math.inf
-                self._last_arms = (None, None)
-                self.combo_name = "pierce_lunge"
-                self.combo_idx = 0
-                self.combo_step_since = now
-                self._master_aim_ready = False
-                self.dynamic_strike_pose = ""
-                self._in_pursuit = False
-                self._reset_target_s = 0.95
-                self._ref_clash_seq = 0
-                self._applied_ref_clash_seq = 0
-                self._ref_last_winner = ""
-                self._ref_last_was_block = False
-                self._ref_last_event = ""
-                self.impact_count = 0
-                self.last_impact_at = -math.inf
-                self.peer_impact_at = -math.inf
-                self.last_event = (
-                    "双方锁定完成！3 秒后同步开战，请保持安全距离！"
-                    if self.map_free
-                    else "双方就绪！3 秒后同步开战，请退至围栏外！"
+                self._begin_master_countdown(
+                    now,
+                    auto_loop=False,
+                    event_text=(
+                        "双方锁定完成！3 秒后同步开战，请保持安全距离！"
+                        if self.map_free
+                        else "双方就绪！3 秒后同步开战，请退至围栏外！"
+                    ),
                 )
 
             elif self.phase == "COUNTDOWN":
-                if not (self.local_ready and self.peer_ready):
+                if not (self.local_ready and (self.peer_ready or self._auto_loop_launch)):
                     self.phase = "READY_WAIT" if self.local_ready else "IDLE"
+                    self._auto_loop_launch = False
                     self.last_event = "倒计时已取消"
                 elif now >= self.countdown_end:
                     poses = self._get_poses()
                     if poses is None or not self.duel_online:
+                        self._auto_loop_launch = False
                         self._enter_estop("开战前定位失效，已中止", broadcast_peer=True)
                     else:
+                        self._auto_loop_launch = False
                         self.phase = "ARMING"
                         self.phase_since = now
                         self.last_event = "正在同步使能双车底盘与双臂..."
@@ -3215,8 +3297,51 @@ class OnboardDuelEngine(Node):
                     self.local_ready = False
                     self.phase = "FINISHED"
                     self.phase_since = now
+                    if self.auto_loop_enabled:
+                        self._auto_loop_next_at = now + AUTO_LOOP_REST_S
+                        self._auto_loop_wait_reason = ""
                     self._ref_last_event = f"完赛！最终比分 A {self.scores[A]} : {self.scores[B]} B（双车已停稳禁用）"
                     self.last_event = self._ref_last_event
+
+            elif self.phase == "FINISHED" and self.auto_loop_enabled:
+                if self._auto_loop_next_at <= 0.0:
+                    self._auto_loop_next_at = now + AUTO_LOOP_REST_S
+                my_v, peer_v = float(self.battery_v), float(self.peer_battery_v)
+                if (my_v > 1.0 and my_v < AUTO_LOOP_MIN_VOLT) or (peer_v > 1.0 and peer_v < AUTO_LOOP_MIN_VOLT):
+                    self.set_auto_loop(False)
+                    self._ref_last_event = (
+                        f"🔋 电量偏低（A {my_v:.1f}V / B {peer_v:.1f}V < {AUTO_LOOP_MIN_VOLT:.1f}V），自动循环已停止休眠，请换电！"
+                    )
+                    self.last_event = self._ref_last_event
+                elif now >= self._auto_loop_next_at:
+                    poses = self._get_poses()
+                    dist = math.dist(poses[A][:2], poses[B][:2]) if poses else math.inf
+                    with self.lock:
+                        bystander = (self._raw_min_r < 0.55) or (self._raw_intrusion_frames > 0)
+                    if bystander:
+                        self._auto_loop_wait_reason = "前方有观众靠近，等待清空后自动开下一局..."
+                        self._ref_last_event = f"🔁 {self._auto_loop_wait_reason}"
+                        self.last_event = self._ref_last_event
+                    elif not (
+                        local_ok
+                        and peer_ok
+                        and self.duel_online
+                        and self.peer_duel_online
+                        and self._arms_ready()
+                        and poses is not None
+                        and (0.85 <= dist <= 2.10)
+                    ):
+                        self._auto_loop_wait_reason = "等待双车对正就绪后自动开下一局..."
+                        self._ref_last_event = f"🔁 {self._auto_loop_wait_reason}"
+                        self.last_event = self._ref_last_event
+                    else:
+                        self._auto_loop_next_at = 0.0
+                        self._auto_loop_wait_reason = ""
+                        self._begin_master_countdown(
+                            now,
+                            auto_loop=True,
+                            event_text="🔁 自动循环：散热完成，3 秒后同步开始下一局！",
+                        )
 
         else:
             # Follower (B) 在各战斗阶段的完全独立本机执行
@@ -3275,6 +3400,11 @@ class OnboardDuelEngine(Node):
                 "opp_err": round(self.lidar_opp_err_deg, 1),
             }
             if self.is_master and self.match_id > 0:
+                al_rem = (
+                    max(0.0, round(self._auto_loop_next_at - now, 1))
+                    if (self.auto_loop_enabled and self.phase == "FINISHED" and self._auto_loop_next_at > now)
+                    else 0.0
+                )
                 pkt["match"] = {
                     "match_id": self.match_id,
                     "phase": self.phase,
@@ -3285,6 +3415,9 @@ class OnboardDuelEngine(Node):
                     "rwin": self._ref_last_winner,
                     "rblk": self._ref_last_was_block,
                     "ev": self._ref_last_event or self.last_event,
+                    "al": self.auto_loop_enabled,
+                    "al_rem": al_rem,
+                    "al_w": self._auto_loop_wait_reason,
                 }
             self._udp_send(pkt, broadcast=bcast)
 
@@ -3411,6 +3544,13 @@ class OnboardDuelEngine(Node):
                 "arms_ready": self._arms_ready(),
                 "motion_enabled": self.motion_enabled,
                 "actuator_enabled": self.actuator_enabled,
+                "auto_loop_enabled": self.auto_loop_enabled,
+                "auto_loop_rem_s": (
+                    max(0.0, round(self._auto_loop_next_at - now, 1))
+                    if (self.is_master and self.auto_loop_enabled and self.phase == "FINISHED" and self._auto_loop_next_at > now)
+                    else (self._peer_auto_loop_rem_s if (not self.is_master and self.auto_loop_enabled and self.phase == "FINISHED") else 0.0)
+                ),
+                "auto_loop_wait_reason": self._auto_loop_wait_reason if (self.auto_loop_enabled and self.phase == "FINISHED") else "",
                 "last_event": self.last_event,
                 "error_msg": self.error_msg,
             }
@@ -3453,6 +3593,8 @@ def _start_http_server(engine: OnboardDuelEngine, port: int):
                 self._reply(200, engine.trigger_reloc())
             elif self.path == "/arms":
                 self._reply(200, engine.set_arms_enabled(bool(body.get("enabled", True))))
+            elif self.path == "/auto_loop":
+                self._reply(200, engine.set_auto_loop(bool(body.get("enabled", False))))
             else:
                 self._reply(404, {"error": "not found"})
 

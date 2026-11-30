@@ -26,6 +26,7 @@ HTTP_BASE = os.environ.get("DUEL_API_URL", "http://127.0.0.1:8765")
 ENV_FILE = BASE_DIR / "config.env"
 VISION_PANEL_PPM = Path(os.environ.get("DUEL_VISION_PPM", "/tmp/duel_vision_panel.ppm"))
 SFX_DIR = Path("/tmp/duel_sfx")
+VOICE_DIR = Path(os.environ.get("DUEL_VOICE_DIR", str(BASE_DIR / "voice_sfx")))
 
 IS_MAC = sys.platform == "darwin"
 FONT_UI = "PingFang SC" if IS_MAC else "Noto Sans CJK SC"
@@ -120,12 +121,24 @@ class SoundFX:
 
     SAMPLE_RATE = 22050
 
-    def __init__(self, out_dir: Path = SFX_DIR):
+    def __init__(self, out_dir: Path = SFX_DIR, voice_dir: Path = VOICE_DIR):
         self.out_dir = out_dir
+        self.voice_dir = voice_dir
         self.player = shutil.which("pw-play") or shutil.which("aplay") or shutil.which("afplay")
         self.files: dict[str, Path] = {}
+        self.voices: dict[str, Path] = {}
         self._last_at: dict[str, float] = {}
+        self._voice_proc: subprocess.Popen | None = None
         self._generate_all()
+        self._scan_voices()
+
+    def _scan_voices(self):
+        self.voices.clear()
+        dirs = [self.voice_dir, Path(__file__).resolve().parent / "voice_sfx"]
+        for d in dirs:
+            if d.is_dir():
+                for p in d.glob("*.wav"):
+                    self.voices.setdefault(p.stem, p)
 
     @classmethod
     def _pack_samples(cls, samples: list[float]) -> bytes:
@@ -299,6 +312,27 @@ class SoundFX:
         except Exception:
             pass
 
+    def play_voice(self, name: str, cooldown_s: float = 4.0):
+        if not self.player or name not in self.voices:
+            return
+        if self._voice_proc is not None and self._voice_proc.poll() is None:
+            return
+        now = time.monotonic()
+        vkey = f"__voice_{name}"
+        if now - self._last_at.get(vkey, -math.inf) < cooldown_s:
+            return
+        self._last_at[vkey] = now
+        try:
+            proc = subprocess.Popen(
+                [self.player, str(self.voices[name])],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            self._voice_proc = proc
+            threading.Thread(target=proc.wait, daemon=True).start()
+        except Exception:
+            pass
+
 
 def load_config() -> dict[str, str]:
     cfg = {"ROBOT_ID": "sword_a", "ROLE_NAME": "A 车·右手剑", "DEFAULT_PEER_IP": "10.42.0.2"}
@@ -449,6 +483,7 @@ class DuelPanelApp:
         self.status: dict | None = demo_status(demo_mode) if demo_mode else None
         self.busy_stack = False
         self.arms_enabled = True
+        self.auto_loop_enabled = False
         self.fullscreen = False
         self.local_event = "正在连接本机端侧博弈引擎..."
         self.local_event_until = 0.0
@@ -551,6 +586,8 @@ class DuelPanelApp:
             self.on_start_services(restart_host=True)
         elif pressed == "arms":
             self.on_toggle_arms()
+        elif pressed == "auto_loop":
+            self.on_toggle_auto_loop()
         elif pressed == "fullscreen":
             self.on_toggle_fullscreen()
 
@@ -629,6 +666,17 @@ class DuelPanelApp:
             threading.Thread(target=lambda: api_post("/arms", {"enabled": val}), daemon=True).start()
         self._set_local_event("已开启双臂挥剑动作" if self.arms_enabled else "已切换为仅底盘移动模式")
 
+    def on_toggle_auto_loop(self):
+        self.auto_loop_enabled = not self.auto_loop_enabled
+        if not self.demo_mode:
+            val = self.auto_loop_enabled
+            threading.Thread(target=lambda: api_post("/auto_loop", {"enabled": val}), daemon=True).start()
+        self._set_local_event(
+            "已开启展厅无人值守自动循环（每局结束散热 25 秒自动开下一场）"
+            if self.auto_loop_enabled
+            else "已关闭展厅自动循环模式"
+        )
+
     def on_start_services(self, *, restart_host: bool = False):
         if self.demo_mode:
             self._set_local_event("演示模式：底层服务运行正常")
@@ -681,9 +729,15 @@ class DuelPanelApp:
             vcontact = bool(st.get("vision_contact", False))
             ev = str(st.get("last_event", "") or "")
 
+            rid = str(st.get("robot_id", self.robot_id))
+            voice_host = bool(st.get("standalone")) or (rid == "sword_a")
+            batt_v = float(st.get("battery_v", 0.0) or 0.0)
+
             if self._prev_phase is not None:
                 if phase == "COUNTDOWN":
                     cd_i = max(1, int(math.ceil(float(st.get("countdown_s", 0.0) or 0.0))))
+                    if self._prev_phase != "COUNTDOWN" and voice_host and "散热完成" in ev:
+                        self.sfx.play_voice("v_loop_next", cooldown_s=10.0)
                     if cd_i != self._prev_cd_int:
                         self._prev_cd_int = cd_i
                         self._trigger_flash(C_AMBER, f"⏱ 准备开战  {cd_i}", 0.38, "beep")
@@ -692,10 +746,13 @@ class DuelPanelApp:
 
                 if phase == "RAISING" and self._prev_phase != "RAISING":
                     self._trigger_flash(C_CYAN, "🤺 双方面对面亮剑敬礼！", 0.90, "salute")
+                    if voice_host:
+                        self.sfx.play_voice("v_start", cooldown_s=6.0)
                 elif phase == "FIGHTING" and self._prev_phase != "FIGHTING":
                     self._trigger_flash(C_CYAN, "⚔  入架完成 · 激战开始！", 0.65, "start")
+                    if voice_host:
+                        self.sfx.play_voice("v_fight", cooldown_s=6.0)
                 elif phase == "CELEBRATING" and self._prev_phase != "CELEBRATING":
-                    rid = str(st.get("robot_id", self.robot_id))
                     my_s = sa if rid == "sword_a" else sb
                     opp_s = sb if rid == "sword_a" else sa
                     if my_s > opp_s:
@@ -704,6 +761,13 @@ class DuelPanelApp:
                         self._trigger_flash(C_CYAN, f"🙇 精彩对决 · 收剑致意  A {sa} : {sb} B", 1.80, "bow")
                     else:
                         self._trigger_flash(C_GREEN, f"🤝 势均力敌 · 举剑互礼  A {sa} : {sb} B", 1.80, "draw")
+                    if voice_host:
+                        if sa > sb:
+                            self.sfx.play_voice("v_win_a", cooldown_s=5.0)
+                        elif sb > sa:
+                            self.sfx.play_voice("v_win_b", cooldown_s=5.0)
+                        else:
+                            self.sfx.play_voice("v_draw", cooldown_s=5.0)
                 elif phase == "FINISHED" and self._prev_phase != "FINISHED":
                     finish_sfx = None if self._prev_phase in ("STOWING", "CELEBRATING") else "finish"
                     self._trigger_flash("#facc15", f"🏆 本局完赛  A {sa} : {sb} B", 0.90, finish_sfx)
@@ -712,18 +776,27 @@ class DuelPanelApp:
                 elif phase == "FIGHTING":
                     if self._prev_scores is not None and (sa, sb) != self._prev_scores and (sa + sb) > sum(self._prev_scores):
                         self._trigger_flash(C_GREEN, f"★ 得分！当前 A {sa} : {sb} B", 0.70, "score")
+                        if voice_host:
+                            self.sfx.play_voice("v_hit" if "命中" in ev else "v_block", cooldown_s=5.5)
                     elif ev != self._prev_event and "变招" in ev:
                         self._trigger_flash(C_AMBER, "👁  视觉临场变招破防！", 0.55, "clash")
                     elif ev != self._prev_event and ("盾牌" in ev or "格挡" in ev or "换权" in ev):
                         self._trigger_flash(C_BLUE, "🛡  盾挡反击！", 0.50, "block")
+                        if voice_host:
+                            self.sfx.play_voice("v_block", cooldown_s=5.5)
                     elif impacts > self._prev_impacts:
                         imp_kind = str(st.get("last_impact_kind", "") or "")
                         if "shield" in imp_kind:
                             self._trigger_flash(C_BLUE, "🛡 盾牌硬挡反震！", 0.45, "block")
+                            if voice_host:
+                                self.sfx.play_voice("v_block", cooldown_s=5.5)
                         else:
                             self._trigger_flash("#38bdf8", "⚡ 剑刃金属交击！", 0.45, "clash")
                     elif vcontact and not self._prev_vcontact:
                         self._trigger_flash("#38bdf8", "⚡ 剑盾交锋碰撞！", 0.45, "clash")
+
+                if (1.0 < batt_v < 10.8) or (ev != self._prev_event and "电量偏低" in ev):
+                    self.sfx.play_voice("v_low_bat", cooldown_s=45.0)
 
             self._prev_phase = phase
             self._prev_scores = (sa, sb)
@@ -734,6 +807,8 @@ class DuelPanelApp:
         self.status = st
         if st is not None and "arms_enabled" in st:
             self.arms_enabled = bool(st["arms_enabled"])
+        if st is not None and "auto_loop_enabled" in st:
+            self.auto_loop_enabled = bool(st["auto_loop_enabled"])
         if st is None:
             sig = None
         else:
@@ -749,6 +824,8 @@ class DuelPanelApp:
                 bool(st.get("local_ready")),
                 bool(st.get("peer_ready")),
                 bool(st.get("arms_enabled")),
+                bool(st.get("auto_loop_enabled")),
+                int(math.ceil(float(st.get("auto_loop_rem_s", 0.0) or 0.0))),
                 ev,
             )
         sentinel = object()
@@ -1025,22 +1102,27 @@ class DuelPanelApp:
         self._rr(pad, dy1, W - pad, dy2, r=14, fill=C_CARD, outline=C_BORDER, width=1.2)
 
         # 按钮 1：自动重定位 / 锁定对手
-        b1_x1, b1_x2 = pad + 10, pad + 150
-        reloc_lbl = "◎  锁定对手" if map_free else "◎  自动重定位"
+        b1_x1, b1_x2 = pad + 10, pad + 138
+        reloc_lbl = "◎ 锁定对手" if map_free else "◎ 自动重定位"
         self._draw_dock_btn("reloc", b1_x1, dy1 + 9, b1_x2, dy2 - 9, reloc_lbl, "#0369a1", "#38bdf8")
 
         # 按钮 2：拉起/自愈服务
-        b2_x1, b2_x2 = b1_x2 + 10, b1_x2 + 166
-        boot_txt = "↻  启动中..." if self.busy_stack else "↻  拉起/自愈服务"
+        b2_x1, b2_x2 = b1_x2 + 8, b1_x2 + 160
+        boot_txt = "↻ 启动中..." if self.busy_stack else "↻ 拉起/自愈服务"
         self._draw_dock_btn("boot", b2_x1, dy1 + 9, b2_x2, dy2 - 9, boot_txt, "#26354d", "#64748b")
 
         # 开关 3：iOS 风格滑动开关（双臂挥剑）
-        sw_x1 = b2_x2 + 16
-        sw_x2 = sw_x1 + 148
+        sw_x1 = b2_x2 + 10
+        sw_x2 = sw_x1 + 144
         self._draw_arms_switch(sw_x1, dy1 + 9, sw_x2, dy2 - 9)
 
+        # 按钮 4：展厅无人值守自动循环开关
+        lp_x1 = sw_x2 + 10
+        lp_x2 = lp_x1 + 136
+        self._draw_auto_loop_btn(lp_x1, dy1 + 9, lp_x2, dy2 - 9)
+
         # 右侧：实时事件跑马灯胶囊
-        ev_x1 = sw_x2 + 14
+        ev_x1 = lp_x2 + 10
         ev_x2 = W - pad - 10
         self._rr(ev_x1, dy1 + 9, ev_x2, dy2 - 9, r=10, fill="#070c17", outline="#162238", width=1)
         ev_cy = (dy1 + dy2) / 2.0
@@ -1306,6 +1388,19 @@ class DuelPanelApp:
                 else:
                     icon, headline = "⚔", f"博弈进行中   A {sc.get('sword_a', 0)} : {sc.get('shield_b', 0)} B"
                     sub = "双车自主交锋中 · 点击此按钮亦可立即急停"
+            elif phase == "FINISHED" and st.get("auto_loop_enabled"):
+                rem_s = float(st.get("auto_loop_rem_s", 0.0) or 0.0)
+                w_reason = str(st.get("auto_loop_wait_reason", "") or "")
+                fill, hi, bd = ("#064e3b", "#34d399", "#6ee7b7")
+                if rem_s > 0.0:
+                    icon, headline = "🔁", f"散热休息  {int(math.ceil(rem_s))}s  后自动下一局"
+                    sub = "自动循环已开启（电池 < 10.8V 自动休眠） · 点击可立即开战"
+                elif w_reason:
+                    icon, headline = "🔁", "自动循环等待安全条件..."
+                    sub = w_reason
+                else:
+                    icon, headline = "🔁", "展厅自动循环就绪"
+                    sub = "即将检查安全间距后自动开下一局 · 点击可立即开战"
             else:
                 fill, hi, bd = (C_GREEN_DEEP, "#34d399", "#6ee7b7")
                 if st.get("standalone"):
@@ -1465,6 +1560,23 @@ class DuelPanelApp:
             font=(FONT_UI, 12, "bold"),
         )
         self._register_btn("arms", x1, y1, x2, y2)
+
+    def _draw_auto_loop_btn(self, x1, y1, x2, y2):
+        pressed = self._pressed_id == "auto_loop"
+        on = self.auto_loop_enabled
+        bg = "#0f172a" if pressed else (C_GREEN_DEEP if on else "#1e293b")
+        bd = "#6ee7b7" if on else "#475569"
+        fg = "#ecfdf5" if on else C_TEXT_SUB
+        lbl = "🔁 自动循环: 开" if on else "🔁 自动循环: 关"
+        self._rr(
+            x1, y1 + (1 if pressed else 0), x2, y2 + (1 if pressed else 0),
+            r=10, fill=bg, outline=bd, width=1.3 if on else 1.1,
+        )
+        self.canvas.create_text(
+            (x1 + x2) / 2, (y1 + y2) / 2 + (1 if pressed else 0),
+            text=lbl, fill=fg, font=(FONT_UI, 11, "bold"),
+        )
+        self._register_btn("auto_loop", x1, y1, x2, y2)
 
 
 def main():
