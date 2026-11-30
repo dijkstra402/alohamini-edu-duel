@@ -726,6 +726,8 @@ class OnboardDuelEngine(Node):
         self._fault_clear_at = -math.inf
         self._fault_disable_at = -math.inf
         self.battery_v = 0.0
+        self.max_temp_c = 0.0
+        self.peer_max_temp_c = 0.0
         self._last_volt_at = -math.inf
 
         self.safe_speed: float | None = None
@@ -1247,9 +1249,17 @@ class OnboardDuelEngine(Node):
                     for m in motors.values()
                     if isinstance(m, dict) and m.get("voltage_raw", 0) > 10
                 ]
-                if volts:
+                temps = [
+                    float(m.get("temperature_raw", 0) or 0)
+                    for m in motors.values()
+                    if isinstance(m, dict) and 5 <= float(m.get("temperature_raw", 0) or 0) <= 120
+                ]
+                if volts or temps:
                     with self.lock:
-                        self.battery_v = round(min(volts), 1)
+                        if volts:
+                            self.battery_v = round(min(volts), 1)
+                        if temps:
+                            self.max_temp_c = round(max(temps), 1)
         except Exception:
             pass
 
@@ -1560,6 +1570,9 @@ class OnboardDuelEngine(Node):
                 self._enter_estop(f"收到 {self.peer_id} 广播急停信号", broadcast_peer=False)
             elif mtype == "auto_loop":
                 self._apply_auto_loop_flag(bool(msg.get("enabled", False)), now)
+            elif mtype == "remote_start":
+                if self.is_master:
+                    self.trigger_start_both()
             elif mtype == "reloc_data":
                 self._on_peer_reloc_data(msg)
             elif mtype == "reloc_result":
@@ -1782,6 +1795,8 @@ class OnboardDuelEngine(Node):
             self.peer_bridge_ok = bool(msg.get("bridge_ok", False))
             self.peer_duel_online = bool(msg.get("online", False))
             self.peer_battery_v = float(msg.get("volt", 0.0))
+            if "temp" in msg:
+                self.peer_max_temp_c = float(msg.get("temp", 0.0) or 0.0)
             self.peer_phase = str(msg.get("phase", "IDLE"))
             pp = msg.get("pose")
             self.peer_pose_udp = (float(pp[0]), float(pp[1]), float(pp[2])) if pp else None
@@ -2060,6 +2075,50 @@ class OnboardDuelEngine(Node):
         for _ in range(3):
             self._udp_send({"t": "auto_loop", "rid": self.robot_id, "enabled": flag})
         return {"ok": True, "auto_loop_enabled": self.auto_loop_enabled}
+
+    def trigger_start_both(self) -> dict:
+        """手机/Web 遥控一键双车同步开战（Master 直接开局，Follower 通知 Master 开局）。"""
+        if self.standalone:
+            return self.trigger_ready()
+        now = time.monotonic()
+        with self.lock:
+            if self.phase in ("COUNTDOWN", "ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
+                return {"ok": True, "message": "双车已在博弈流程中"}
+            if self.bridge_level != 0 or self.bridge_fault:
+                return {"ok": False, "message": f"本机桥接未就绪: {self.bridge_msg}"}
+            if not self.duel_online:
+                return {"ok": False, "message": "本机底盘里程计/定位未在线"}
+            if not self.is_master:
+                self.local_ready = True
+                self.phase = "READY_WAIT"
+                self.last_event = "📱 遥控发起双车开战，已通知 A 车同步启动..."
+        if not self.is_master:
+            for _ in range(3):
+                self._udp_send({"t": "remote_start", "rid": self.robot_id})
+            return {"ok": True, "message": "已通知 A 车同步发起双车开战"}
+
+        with self.lock:
+            peer_ok = (now - self.peer_rx_at < PEER_STALE_S) and self.peer_bridge_ok
+            peer_online = self.peer_duel_online
+            fit_low = (not self.map_free) and (self.fit_pct < 75.0 or self.peer_fit_pct < 75.0)
+        if not peer_ok:
+            return {"ok": False, "message": "对端车辆离线或桥接未就绪"}
+        if not peer_online:
+            return {"ok": False, "message": "对端车辆底盘未在线"}
+        if fit_low:
+            return {"ok": False, "message": "定位拟合度不足，请先点击锁定对手"}
+        poses = self._get_poses()
+        if poses is None:
+            return {"ok": False, "message": "未锁定对手位姿，请先确认双车面对面或点击锁定对手"}
+        with self.lock:
+            self.error_msg = ""
+            self.peer_ready = True
+            self._begin_master_countdown(
+                now,
+                auto_loop=True,
+                event_text="📱 遥控一键开战！3 秒后双车同步开打！",
+            )
+        return {"ok": True, "message": "已发起双车 3 秒同步开战"}
 
     def trigger_estop(self, reason: str = "屏幕急停按钮触发") -> dict:
         self._enter_estop(reason, broadcast_peer=True)
@@ -3384,6 +3443,7 @@ class OnboardDuelEngine(Node):
                 "bridge_ok": self.bridge_level == 0 and not self.bridge_fault,
                 "online": self.duel_online,
                 "volt": self.battery_v,
+                "temp": self.max_temp_c,
                 "phase": self.phase,
                 "pose": [round(v, 4) for v in self.local_pose] if self.local_pose else None,
                 "reloc_req": self._reloc_req_id,
@@ -3451,6 +3511,8 @@ class OnboardDuelEngine(Node):
                     "peer_bridge_ok": opp_ok,
                     "battery_v": self.battery_v,
                     "peer_battery_v": 0.0,
+                    "max_temp_c": self.max_temp_c,
+                    "peer_max_temp_c": 0.0,
                     "fit_pct": self.fit_pct,
                     "peer_fit_pct": 0.0,
                     "pose": [round(v, 3) for v in self.local_pose] if self.local_pose else None,
@@ -3512,6 +3574,8 @@ class OnboardDuelEngine(Node):
                 "peer_bridge_ok": self.peer_bridge_ok,
                 "battery_v": self.battery_v,
                 "peer_battery_v": self.peer_battery_v,
+                "max_temp_c": self.max_temp_c,
+                "peer_max_temp_c": self.peer_max_temp_c,
                 "fit_pct": self.fit_pct,
                 "peer_fit_pct": self.peer_fit_pct,
                 "pose": [round(v, 3) for v in self.local_pose] if self.local_pose else None,
@@ -3556,6 +3620,157 @@ class OnboardDuelEngine(Node):
             }
 
 
+REMOTE_HTML = """<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>AlohaMini 击剑总控台</title>
+<style>
+:root{--bg:#060a13;--card:#0e172a;--bd:#1e293b;--txt:#f8fafc;--sub:#94a3b8;--green:#10b981;--red:#ef4444;--amber:#f59e0b;--cyan:#38bdf8;--violet:#a855f7}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;padding:12px;background:var(--bg);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;max-width:520px;margin-inline:auto}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.title{font-size:18px;font-weight:800;letter-spacing:.3px}
+.pill{padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;background:#132038;border:1px solid #334155}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:12px;margin-bottom:10px}
+.score-row{display:flex;justify-content:space-between;align-items:center;text-align:center}
+.score-num{font-size:38px;font-weight:900;font-variant-numeric:tabular-nums}
+.a{color:var(--cyan)} .b{color:var(--violet)}
+.mid{font-size:13px;color:var(--sub)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.kv{font-size:12px;color:var(--sub);display:flex;justify-content:space-between;margin-top:4px}
+.kv b{color:var(--txt);font-size:13px}
+.btn{width:100%;border:0;border-radius:16px;font-weight:800;color:#fff;cursor:pointer;padding:16px 12px;font-size:18px;margin-bottom:10px;display:block}
+.btn:active{transform:scale(.98);opacity:.9}
+.btn-estop{background:linear-gradient(180deg,#dc2626,#991b1b);font-size:21px;padding:20px 12px;border:2px solid #fca5a5}
+.btn-start{background:linear-gradient(180deg,#059669,#065f46);border:1.5px solid #6ee7b7}
+.btn-warn{background:linear-gradient(180deg,#d97706,#92400e);border:1.5px solid #fde68a}
+.btn-loop{background:#132038;border:1.5px solid #334155;font-size:15px;padding:13px}
+.btn-loop.on{background:#064e3b;border-color:#6ee7b7}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.btn-sm{border:1px solid #334155;background:#132038;color:var(--txt);border-radius:12px;padding:12px 8px;font-size:14px;font-weight:700;cursor:pointer}
+.ev{font-size:13px;color:#cbd5e1;line-height:1.45;min-height:36px}
+.toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:#0f172a;border:1px solid var(--cyan);color:#e2e8f0;padding:8px 16px;border-radius:999px;font-size:13px;font-weight:700;display:none;z-index:9}
+.ok{color:#34d399} .bad{color:#f87171} .warn{color:#fbbf24}
+</style>
+</head>
+<body>
+<div class="top">
+  <div>
+    <div class="title">⚔ AlohaMini 击剑总控台</div>
+    <div id="sub" style="font-size:12px;color:#94a3b8">连接检查中...</div>
+  </div>
+  <div id="phase_pill" class="pill">--</div>
+</div>
+
+<div class="card">
+  <div class="score-row">
+    <div style="width:28%"><div style="font-size:12px;color:#94a3b8">A 车剑客</div><div id="sa" class="score-num a">0</div></div>
+    <div style="width:44%">
+      <div id="clash_txt" style="font-size:15px;font-weight:800">0 / 40 回合</div>
+      <div id="dist_txt" class="mid">车距 -- m</div>
+      <div id="loop_txt" class="mid" style="color:#6ee7b7;margin-top:2px"></div>
+    </div>
+    <div style="width:28%"><div style="font-size:12px;color:#94a3b8">B 车盾卫</div><div id="sb" class="score-num b">0</div></div>
+  </div>
+</div>
+
+<div class="grid">
+  <div class="card" style="margin:0">
+    <div style="font-weight:800;font-size:14px" class="a" id="a_title">本机</div>
+    <div class="kv"><span>电压</span><b id="a_v">--</b></div>
+    <div class="kv"><span>最高温</span><b id="a_t">--</b></div>
+    <div class="kv"><span>桥接/ARM</span><b id="a_ok">--</b></div>
+  </div>
+  <div class="card" style="margin:0">
+    <div style="font-weight:800;font-size:14px" class="b" id="b_title">对手</div>
+    <div class="kv"><span>电压</span><b id="b_v">--</b></div>
+    <div class="kv"><span>最高温</span><b id="b_t">--</b></div>
+    <div class="kv"><span>直连/桥接</span><b id="b_ok">--</b></div>
+  </div>
+</div>
+
+<button id="btn_estop" class="btn btn-estop" onclick="post('/estop',{reason:'手机网页急停触发'})">■ 紧急停止 (E-STOP)</button>
+<button id="btn_start" class="btn btn-start" onclick="onStart()">▶ 一键双车同步开战</button>
+<button id="btn_loop" class="btn btn-loop" onclick="toggleLoop()">🔁 展厅自动循环：关闭</button>
+
+<div class="row2">
+  <button class="btn-sm" onclick="post('/reloc',{})">◎ 锁定对手</button>
+  <button id="btn_arms" class="btn-sm" onclick="toggleArms()">⚔ 双臂挥剑：开</button>
+</div>
+
+<div class="card">
+  <div style="font-size:11px;color:#64748b;margin-bottom:4px">实时战况 / 提示</div>
+  <div id="ev" class="ev">等待数据...</div>
+</div>
+<div id="toast" class="toast"></div>
+
+<script>
+let st = null;
+const PHASE_ZH = {IDLE:'待机就绪',READY_WAIT:'等待同步',LOCALIZING:'锁定中',COUNTDOWN:'开战倒计时',ARMING:'使能中',RAISING:'亮剑敬礼',FIGHTING:'激战中',CELEBRATING:'赛末致意',STOWING:'安全收臂',FINISHED:'本局完赛',ESTOP:'已急停',ERROR:'异常'};
+function vCls(v){return v<=1?'':(v<10.8?'bad':(v<11.2?'warn':'ok'));}
+function tCls(t){return t<=1?'':(t>=65?'bad':(t>=55?'warn':'ok'));}
+function showToast(m){const e=document.getElementById('toast');e.textContent=m;e.style.display='block';clearTimeout(window._tt);window._tt=setTimeout(()=>e.style.display='none',2200);}
+async function post(p,b){
+  try{
+    const r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});
+    const d=await r.json();
+    showToast(d.message||(d.ok?'指令已下发':'操作失败'));
+    poll();
+  }catch(e){showToast('通信失败: '+e);}
+}
+function onStart(){
+  const ph=st?st.phase:'IDLE';
+  if(ph==='COUNTDOWN'||ph==='READY_WAIT'||ph==='LOCALIZING'){post('/cancel',{});}
+  else if(ph==='ARMING'||ph==='RAISING'||ph==='FIGHTING'||ph==='CELEBRATING'||ph==='STOWING'){post('/estop',{reason:'手机网页紧急停止'});}
+  else{post('/start_both',{});}
+}
+function toggleLoop(){post('/auto_loop',{enabled:!(st&&st.auto_loop_enabled)});}
+function toggleArms(){post('/arms',{enabled:!(st&&st.arms_enabled)});}
+async function poll(){
+  try{
+    const r=await fetch('/status',{cache:'no-store'});
+    st=await r.json();
+    const isA=st.robot_id==='sword_a';
+    document.getElementById('a_title').textContent=isA?'A 车 (本机)':'B 车 (本机)';
+    document.getElementById('b_title').textContent=isA?'B 车 (对端)':'A 车 (对端)';
+    document.getElementById('sub').textContent=(st.map_free?'免建图开放场地':'围栏模式')+' · '+(st.peer_connected?('对端 '+st.peer_ip+' 在线'):'对端离线');
+    document.getElementById('phase_pill').textContent=PHASE_ZH[st.phase]||st.phase;
+    document.getElementById('sa').textContent=st.scores?(st.scores.sword_a||0):0;
+    document.getElementById('sb').textContent=st.scores?(st.scores.shield_b||0):0;
+    document.getElementById('clash_txt').textContent=(st.clash_count||0)+' / '+(st.target_clashes||40)+' 回合';
+    document.getElementById('dist_txt').textContent='车距 '+(typeof st.dist_m==='number'?st.dist_m.toFixed(2):'--')+' m';
+    const rem=Number(st.auto_loop_rem_s||0);
+    document.getElementById('loop_txt').textContent=st.auto_loop_enabled?(rem>0?('散热 '+Math.ceil(rem)+'s 后续局'):(st.auto_loop_wait_reason||'自动循环就绪')):'';
+    const av=Number(st.battery_v||0), bv=Number(st.peer_battery_v||0);
+    const at=Number(st.max_temp_c||0), bt=Number(st.peer_max_temp_c||0);
+    const ave=document.getElementById('a_v');ave.textContent=av>0?av.toFixed(1)+'V':'--';ave.className=vCls(av);
+    const bve=document.getElementById('b_v');bve.textContent=bv>0?bv.toFixed(1)+'V':'--';bve.className=vCls(bv);
+    const ate=document.getElementById('a_t');ate.textContent=at>0?at.toFixed(0)+'°C':'--';ate.className=tCls(at);
+    const bte=document.getElementById('b_t');bte.textContent=bt>0?bt.toFixed(0)+'°C':'--';bte.className=tCls(bt);
+    const aok=st.bridge_ok&&st.arms_ready, bok=st.peer_connected&&st.peer_bridge_ok;
+    const aoe=document.getElementById('a_ok');aoe.textContent=aok?'正常':'异常';aoe.className=aok?'ok':'bad';
+    const boe=document.getElementById('b_ok');boe.textContent=bok?'正常':(st.peer_connected?'桥接离线':'离线');boe.className=bok?'ok':'bad';
+    const bs=document.getElementById('btn_start');
+    if(st.phase==='COUNTDOWN'){bs.textContent='⏱ 倒计时 '+(Number(st.countdown_s||0).toFixed(1))+'s（点击取消）';bs.className='btn btn-warn';}
+    else if(st.phase==='READY_WAIT'||st.phase==='LOCALIZING'){bs.textContent='⏳ 等待同步中（点击取消）';bs.className='btn btn-warn';}
+    else if(['ARMING','RAISING','FIGHTING','CELEBRATING','STOWING'].includes(st.phase)){bs.textContent='⚔ 博弈进行中（点击急停）';bs.className='btn btn-warn';}
+    else{bs.textContent='▶ 一键双车同步开战';bs.className='btn btn-start';}
+    const bl=document.getElementById('btn_loop');
+    bl.textContent=st.auto_loop_enabled?'🔁 展厅自动循环：开启':'🔁 展厅自动循环：关闭';
+    bl.className='btn btn-loop'+(st.auto_loop_enabled?' on':'');
+    document.getElementById('btn_arms').textContent=st.arms_enabled?'⚔ 双臂挥剑：开':'🛞 仅底盘：开';
+    document.getElementById('ev').textContent=st.last_event||'--';
+  }catch(e){document.getElementById('sub').textContent='HTTP 未连接: '+e;}
+}
+poll();setInterval(poll,500);
+</script>
+</body>
+</html>
+"""
+
+
 def _start_http_server(engine: OnboardDuelEngine, port: int):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):  # noqa: A002
@@ -3569,13 +3784,26 @@ def _start_http_server(engine: OnboardDuelEngine, port: int):
             self.end_headers()
             self.wfile.write(raw)
 
+        def _reply_html(self, html: str):
+            raw = html.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
         def do_GET(self):
-            if self.path == "/status":
+            path = self.path.split("?", 1)[0]
+            if path in ("/", "/remote"):
+                self._reply_html(REMOTE_HTML)
+            elif path == "/status":
                 self._reply(200, engine.snapshot_status())
             else:
                 self._reply(404, {"error": "not found"})
 
         def do_POST(self):
+            path = self.path.split("?", 1)[0]
             length = int(self.headers.get("Content-Length", "0") or "0")
             body = {}
             if length > 0:
@@ -3583,22 +3811,24 @@ def _start_http_server(engine: OnboardDuelEngine, port: int):
                     body = json.loads(self.rfile.read(length).decode("utf-8"))
                 except Exception:
                     body = {}
-            if self.path == "/ready":
+            if path == "/ready":
                 self._reply(200, engine.trigger_ready())
-            elif self.path == "/cancel":
+            elif path == "/start_both":
+                self._reply(200, engine.trigger_start_both())
+            elif path == "/cancel":
                 self._reply(200, engine.trigger_cancel())
-            elif self.path == "/estop":
+            elif path == "/estop":
                 self._reply(200, engine.trigger_estop(str(body.get("reason", "屏幕急停按钮触发"))))
-            elif self.path == "/reloc":
+            elif path == "/reloc":
                 self._reply(200, engine.trigger_reloc())
-            elif self.path == "/arms":
+            elif path == "/arms":
                 self._reply(200, engine.set_arms_enabled(bool(body.get("enabled", True))))
-            elif self.path == "/auto_loop":
+            elif path == "/auto_loop":
                 self._reply(200, engine.set_auto_loop(bool(body.get("enabled", False))))
             else:
                 self._reply(404, {"error": "not found"})
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
     return server
