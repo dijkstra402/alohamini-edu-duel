@@ -30,17 +30,17 @@ from .ros_domains import attach_domain, watch_shutdown
 from .status import scan_has_valid_ranges, wheel_is_stationary
 
 A, B = ROBOT_IDS
-AGILE_SPEED = 0.28
-AGILE_YAW_SPEED = 1.15
+AGILE_SPEED = 0.20
+AGILE_YAW_SPEED = 0.82
 # 车体前沿距中心 0.36m；0.37m 仲裁半径配合 lookahead=0.20s 让仲裁硬底线落在 ~0.87m，
-# 既确保 0.94~0.98m 真剑盾交锋全速顺畅不被仲裁刹停，又保留 >=15cm 物理底盘安全净空
+# 既确保温和剑盾交锋顺畅不被仲裁刹停，又保留 >=15cm 物理底盘安全净空
 AGILE_BASE_RADIUS = 0.37
 WALL_SAFE_RADIUS = 0.48
-MIN_SAFE_SEP = 0.96
-LUNGE_DIST = 1.02
-CLASH_DIST = 1.12
-ENGAGE_DIST = 1.18
-RETREAT_DIST = 1.28
+MIN_SAFE_SEP = 1.00
+LUNGE_DIST = 1.06
+CLASH_DIST = 1.15
+ENGAGE_DIST = 1.24
+RETREAT_DIST = 1.34
 ORBIT_RADIUS_MAX = 0.78
 FEINT_1_SPAN = 0.30
 FEINT_2_SPAN = 0.36
@@ -269,20 +269,20 @@ def _body_vel_to_goal(pose, goal_xy, target_yaw, max_speed, max_yaw):
     yaw_err = _wrap_angle(target_yaw - pose[2])
     vx = vy = 0.0
     if dist > 0.02:
-        speed = min(max_speed, max(0.05, 1.45 * dist))
+        speed = min(max_speed, max(0.05, 1.15 * dist))
         scale = speed / dist
         c, s = math.cos(pose[2]), math.sin(pose[2])
         vx = (c * dx + s * dy) * scale
         vy = (-s * dx + c * dy) * scale
     wz = 0.0
     if abs(yaw_err) > 0.025:
-        wz = max(-max_yaw, min(max_yaw, 2.0 * yaw_err))
+        wz = max(-max_yaw, min(max_yaw, 1.55 * yaw_err))
     return BodyVelocity(vx, vy, wz)
 
 
 def _ramp_velocity(
     prev: BodyVelocity, target: BodyVelocity, dt: float,
-    *, max_accel: float = 0.65, max_yaw_accel: float = 2.6,
+    *, max_accel: float = 0.40, max_yaw_accel: float = 1.65,
 ) -> BodyVelocity:
     """平滑限制底盘线/角加速度，消除急换向瞬时反向电流尖峰（不影响急停直通零速）。"""
     dvx = target.x_m_s - prev.x_m_s

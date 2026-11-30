@@ -191,7 +191,7 @@ ros2 launch alohamini_duel duel_hw.launch.py \
   start_base:=${START_BASE} start_sensors:=false referee_status:=true use_nav2:=false use_rviz:=false base_only:=false \
   ekf_params:=/tmp/m4-overlay/install/alohamini_duel/share/alohamini_duel/config/ekf_duel.yaml \
   collision_params:=/tmp/m4-overlay/install/alohamini_duel/share/alohamini_duel/config/collision_duel.yaml \
-  max_speed:=${SPEED:-0.28} max_yaw_speed:=${YAW_SPEED:-1.15} base_radius:=${BASE_RADIUS:-0.37} lookahead:=0.20 \
+  max_speed:=${SPEED:-0.20} max_yaw_speed:=${YAW_SPEED:-0.82} base_radius:=${BASE_RADIUS:-0.37} lookahead:=0.20 \
   scan_timeout:=0.45 max_scan_age:=0.55 link_timeout:=${LINK_TIMEOUT:-0.40} &
 sleep 8
 ros2 service call /lifecycle_manager_collision_monitor/manage_nodes nav2_msgs/srv/ManageLifecycleNodes '{command: 3}' >/dev/null 2>&1 || true
@@ -204,8 +204,8 @@ exec python3 -u -m alohamini_duel.onboard_duel \
   --http-port ${HTTP_PORT:-8765} \
   --clashes ${CLASHES:-40} \
   --duration ${DURATION:-180} \
-  --speed ${SPEED:-0.28} \
-  --yaw-speed ${YAW_SPEED:-1.15} \
+  --speed ${SPEED:-0.20} \
+  --yaw-speed ${YAW_SPEED:-0.82} \
   --base-radius ${BASE_RADIUS:-0.37} \
   --arms ${EXTRA_DUEL_ARGS}" >/dev/null
 
