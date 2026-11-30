@@ -135,22 +135,24 @@ class SoundFX:
 
     @staticmethod
     def _boost_system_volume():
-        """拉满宿主机 PipeWire/ALSA 扬声器输出音量，防止默认 40% 音量导致展厅听不清。"""
+        """启动时校准宿主机 PipeWire/ALSA 扬声器输出音量到展厅舒适响度 (78%)。"""
+        env = dict(os.environ)
+        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
         wpctl = shutil.which("wpctl")
         if wpctl:
             for args in (
                 [wpctl, "set-mute", "@DEFAULT_AUDIO_SINK@", "0"],
-                [wpctl, "set-volume", "@DEFAULT_AUDIO_SINK@", "1.20"],
+                [wpctl, "set-volume", "@DEFAULT_AUDIO_SINK@", "0.78"],
             ):
                 try:
-                    subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1.5, check=False)
+                    subprocess.run(args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1.5, check=False)
                 except Exception:
                     pass
             return
         amixer = shutil.which("amixer")
         if amixer:
             try:
-                subprocess.run([amixer, "sset", "Master", "100%", "unmute"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1.5, check=False)
+                subprocess.run([amixer, "sset", "Master", "78%", "unmute"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1.5, check=False)
             except Exception:
                 pass
 
