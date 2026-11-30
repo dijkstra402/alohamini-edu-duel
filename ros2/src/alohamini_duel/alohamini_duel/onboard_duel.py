@@ -70,6 +70,10 @@ from .live_match import (
     RIGHT_ARM_JOINTS,
     RIGHT_ARM_POSES,
     RIGHT_SHIELD_POSES,
+    SELF_HOOK_DETECT_DIST_M,
+    SELF_HOOK_DETECT_DX_M,
+    SELF_HOOK_PREVENT_DIST_M,
+    SELF_HOOK_PREVENT_DX_M,
     SWORD_HAND,
     WALL_SAFE_RADIUS,
     StallDetector,
@@ -82,6 +86,7 @@ from .live_match import (
     _wrap_angle,
     _yaw_of,
     evaluate_clash,
+    sword_shield_clearance_m,
 )
 from .status import scan_has_valid_ranges
 
@@ -971,6 +976,12 @@ class OnboardDuelEngine(Node):
         self._arm_futs = []
         self._stop_futs = []
         self._recoil_until: float = 0.0
+        self._recoil_mode: str = ""
+        self._arm_target_r: tuple[float, ...] | None = None
+        self._arm_target_l: tuple[float, ...] | None = None
+        self._arm_target_due_at: float = 0.0
+        self._stall_since: float | None = None
+        self._last_stall_recoil_at: float = -math.inf
 
         # 50 Hz 主循环定时器
         self.create_timer(0.02, self._tick)
@@ -1183,21 +1194,30 @@ class OnboardDuelEngine(Node):
                         else (self.peer_pose_udp[:2] if self.peer_pose_udp is not None else None)
                     )
                 )
-                in_active_arms = self.phase in ("RAISING", "FIGHTING", "CELEBRATING", "STOWING")
+                in_active_arms = self.phase in ("RAISING", "FIGHTING", "CELEBRATING")
+                in_stowing = self.phase == "STOWING"
                 in_fight = self.phase == "FIGHTING"
                 in_combo = self.standalone or self.combat_state in ("combo", "counter")
-            if in_active_arms:
+            if in_stowing:
+                oc = self.impact_det.check_overcurrent(motors, now)
+                if oc is not None:
+                    self._local_disable_now()
+                    with self.lock:
+                        self.last_event = f"🛡️ {self.robot_id} 收臂轻触保护（{oc[0]} {oc[1]:.2f}A），已安全停臂"
+            elif in_active_arms:
                 oc = self.impact_det.check_overcurrent(motors, now)
                 if oc is not None:
                     jname, cur_a = oc
-                    self._set_arms("HIGH_READY" if "right" in jname else "GUARD", "GUARD", 0.28, force=True)
-                    with self.lock:
-                        self._recoil_until = now + 0.55
-                        self.last_impact_at = now
-                        self.last_impact_kind = "sword_recoil" if "right" in jname else "shield_recoil"
-                        self.impact_count += 1
-                        self._impact_seq += 1
-                        self.last_event = f"🛡️ {self.robot_id} 防堵转瞬弹回（{jname} {cur_a:.2f}A）"
+                    self._classify_and_unhook(now, jname=jname, reason=f"{jname} {cur_a:.2f}A")
+                else:
+                    stall = self._check_arm_stall(motors, now)
+                    if stall is not None:
+                        jname, err_rad, cur_a = stall
+                        self._classify_and_unhook(
+                            now,
+                            jname=jname,
+                            reason=f"{jname} 滞后{err_rad:.2f}rad/{cur_a:.2f}A",
+                        )
             in_range = (
                 in_fight
                 and in_combo
@@ -1251,27 +1271,163 @@ class OnboardDuelEngine(Node):
                 return [self.joint_positions[j] for j in joint_names]
         return None
 
+    def _check_arm_stall(self, motors: dict, now: float) -> tuple[str, float, float] | None:
+        """基于关节跟踪滞后与电流突升，识别未达硬件过流阈值的机械卡滞/互勾。"""
+        with self.lock:
+            t_r = self._arm_target_r
+            t_l = self._arm_target_l
+            due_at = self._arm_target_due_at
+            recoil_until = self._recoil_until
+            last_stall_at = self._last_stall_recoil_at
+            if t_r is None or t_l is None:
+                return None
+            if (
+                now < due_at + 0.15
+                or now < recoil_until
+                or (now - last_stall_at) < 1.1
+                or not all(j in self.joint_positions for j in RIGHT_ARM_JOINTS[:5])
+                or not all(j in self.joint_positions for j in LEFT_ARM_JOINTS[:5])
+            ):
+                self._stall_since = None
+                return None
+            pos_snap = {j: self.joint_positions[j] for j in RIGHT_ARM_JOINTS[:5] + LEFT_ARM_JOINTS[:5]}
+
+        worst_joint = ""
+        max_err = 0.0
+        for idx in range(5):
+            jr = RIGHT_ARM_JOINTS[idx]
+            er = abs(pos_snap[jr] - t_r[idx])
+            if er > max_err:
+                max_err = er
+                worst_joint = jr
+            jl = LEFT_ARM_JOINTS[idx]
+            el = abs(pos_snap[jl] - t_l[idx])
+            if el > max_err:
+                max_err = el
+                worst_joint = jl
+
+        max_cur_a = 0.0
+        for k in self.impact_det._WRIST_OVERCURRENT_JOINTS + self.impact_det._OTHER_ARM_OVERCURRENT_JOINTS:
+            m = motors.get(k)
+            if not isinstance(m, dict):
+                continue
+            cur_ma = m.get("current_ma")
+            if cur_ma is not None:
+                cur_a = abs(float(cur_ma)) / 1000.0
+            else:
+                cur_a = abs(float(m.get("current_raw", 0) or 0)) * 0.0065
+            if cur_a > max_cur_a:
+                max_cur_a = cur_a
+
+        stalled = (max_err >= 0.28 and max_cur_a >= 0.85) or (max_err >= 0.42)
+        with self.lock:
+            if not stalled:
+                self._stall_since = None
+                return None
+            if self._stall_since is None:
+                self._stall_since = now
+                return None
+            if now - self._stall_since < 0.28:
+                return None
+            self._stall_since = None
+            self._last_stall_recoil_at = now
+        return worst_joint, max_err, max_cur_a
+
+    def _classify_and_unhook(self, now: float, *, jname: str, reason: str) -> None:
+        """实时 3D URDF FK 分辨同机剑盾互卡 vs 对车互勾，执行定向外展脱钩。"""
+        with self.lock:
+            if (
+                all(j in self.joint_positions for j in RIGHT_ARM_JOINTS)
+                and all(j in self.joint_positions for j in LEFT_ARM_JOINTS)
+            ):
+                actual_r = tuple(self.joint_positions[j] for j in RIGHT_ARM_JOINTS)
+                actual_l = tuple(self.joint_positions[j] for j in LEFT_ARM_JOINTS)
+            else:
+                actual_r = None
+                actual_l = None
+
+        if actual_r is not None and actual_l is not None:
+            blade_d, wrist_dx = sword_shield_clearance_m(actual_r, actual_l)
+        else:
+            blade_d, wrist_dx = math.inf, math.inf
+
+        is_self_hook = (SWORD_HAND.get(self.robot_id, "right") != "left") and (
+            blade_d < SELF_HOOK_DETECT_DIST_M or wrist_dx < SELF_HOOK_DETECT_DX_M
+        )
+        if is_self_hook:
+            self._set_arms("UNHOOK_SWORD", "UNHOOK_SHIELD", 0.36, force=True)
+            with self.lock:
+                self._recoil_until = now + 0.72
+                self._recoil_mode = "self_hook"
+                self._last_stall_recoil_at = now
+                self._stall_since = None
+                self.last_impact_at = now
+                self.last_impact_kind = "self_unhook"
+                self.impact_count += 1
+                self._impact_seq += 1
+                self.last_event = f"🔓 {self.robot_id} 检测到剑盾卡滞({reason}, d={blade_d:.2f}m)，双臂外展自动脱钩！"
+        else:
+            self._set_arms("HIGH_READY" if "right" in jname else "GUARD", "SHIELD_WIDE", 0.30, force=True)
+            with self.lock:
+                self._recoil_until = now + 0.60
+                self._recoil_mode = "peer_hook"
+                self._last_stall_recoil_at = now
+                self._stall_since = None
+                self.last_impact_at = now
+                self.last_impact_kind = "sword_recoil" if "right" in jname else "shield_recoil"
+                self.impact_count += 1
+                self._impact_seq += 1
+                self.last_event = f"🛡️ {self.robot_id} 防堵转瞬弹回({reason})，直退脱钩！"
+
     def _set_arms(self, sword_pose: str, shield_pose: str, duration_s: float = 0.65, *, force: bool = False):
         if not self._arms_ready():
             return
-        if not force and self._last_arms == (sword_pose, shield_pose):
-            return
-        self._last_arms = (sword_pose, shield_pose)
-        self.impact_det.notify_arm_command(time.monotonic())
+        # 右剑臂向中线内扫或上挑时，左盾臂自动外展让位至 SHIELD_WIDE（间隙 >= 0.49m），杜绝本机剑盾勾卡
+        if (
+            SWORD_HAND.get(self.robot_id, "right") != "left"
+            and sword_pose in ("SWEEP_LEFT", "CROSS_SLASH_L", "LOW_SWEEP", "FEINT_LEFT", "THRUST_LEFT", "LOW_UPPERCUT")
+            and shield_pose in ("GUARD", "BLOCK_RIGHT", "BLOCK_HIGH", "SHIELD_BASH", "SHIELD_COUNTER_PUSH")
+        ):
+            shield_pose = "SHIELD_WIDE"
         if SWORD_HAND.get(self.robot_id, "right") == "left":
             left_t = LEFT_SWORD_POSES[sword_pose]
             right_t = RIGHT_SHIELD_POSES[shield_pose]
         else:
             right_t = RIGHT_ARM_POSES[sword_pose]
             left_t = LEFT_ARM_POSES[shield_pose]
-            if shield_pose != "REST":
-                roll_off = LEFT_SHIELD_ROLL_OFFSET.get(self.robot_id, 0.0)
-                if roll_off != 0.0:
-                    left_t = (*left_t[:5], left_t[5] + roll_off)
+            roll_off = LEFT_SHIELD_ROLL_OFFSET.get(self.robot_id, 0.0)
+            if roll_off != 0.0:
+                left_t = (*left_t[:5], left_t[5] + roll_off)
+            if shield_pose not in (
+                "REST",
+                "SHIELD_WIDE",
+                "UNHOOK_SHIELD",
+                "SHIELD_SALUTE",
+                "SHIELD_TAUNT",
+                "SHIELD_VICTORY",
+                "SHIELD_VICTORY_R",
+                "SHIELD_BOW",
+            ):
+                blade_d, wrist_dx = sword_shield_clearance_m(right_t, left_t)
+                if blade_d < SELF_HOOK_PREVENT_DIST_M or wrist_dx < SELF_HOOK_PREVENT_DX_M:
+                    shield_pose = "SHIELD_WIDE"
+                    left_t = LEFT_ARM_POSES[shield_pose]
+                    if roll_off != 0.0:
+                        left_t = (*left_t[:5], left_t[5] + roll_off)
+        if not force and self._last_arms == (sword_pose, shield_pose):
+            return
+        self._last_arms = (sword_pose, shield_pose)
+        now = time.monotonic()
+        dur = max(0.18, float(duration_s))
+        self.impact_det.notify_arm_command(now)
+        with self.lock:
+            self._arm_target_r = tuple(float(v) for v in right_t)
+            self._arm_target_l = tuple(float(v) for v in left_t)
+            self._arm_target_due_at = now + dur
         r_start = self._arm_start_snapshot(RIGHT_ARM_JOINTS)
         l_start = self._arm_start_snapshot(LEFT_ARM_JOINTS)
-        self.right_arm.send_goal_async(_arm_goal(RIGHT_ARM_JOINTS, right_t, duration_s, start_positions=r_start))
-        self.left_arm.send_goal_async(_arm_goal(LEFT_ARM_JOINTS, left_t, duration_s, start_positions=l_start))
+        self.right_arm.send_goal_async(_arm_goal(RIGHT_ARM_JOINTS, right_t, dur, start_positions=r_start))
+        self.left_arm.send_goal_async(_arm_goal(LEFT_ARM_JOINTS, left_t, dur, start_positions=l_start))
         self.arm_commands += 1
 
     def _local_disable_now(self):
@@ -1935,6 +2091,8 @@ class OnboardDuelEngine(Node):
         self._agent_footwork_until = now + self._agent_rng.uniform(0.55, 0.95)
         self._agent_anchor_xy = None
         self._recoil_until = 0.0
+        self._recoil_mode = ""
+        self._stall_since = None
         self.combat_state = self._agent_state
         self.dynamic_strike_pose = ""
 
@@ -1972,6 +2130,10 @@ class OnboardDuelEngine(Node):
 
     def _tick_ceremony_raising(self, now: float, dt: float, started_at: float, *, standalone: bool):
         """开赛 3 拍击剑敬礼：转向对视 -> 高举指天亮剑 -> 大幅垂剑挥礼 -> 沉肘入架。"""
+        if now < self._recoil_until:
+            self.smoothed_vel = STOP
+            self._send_vel(STOP)
+            return
         elapsed = max(0.0, now - started_at)
         if elapsed < 1.35:
             vel = _ramp_velocity(self.smoothed_vel, self._face_peer_yaw_vel(now, standalone=standalone), dt)
@@ -1991,6 +2153,10 @@ class OnboardDuelEngine(Node):
     def _tick_ceremony_celebrating(self, now: float, dt: float, started_at: float, *, standalone: bool):
         """赛末仪式编排：胜者双臂高举长剑左右欢呼 4 拍，败者面向胜者深鞠躬致意，平局举剑互礼。"""
         self._agent_striking = False
+        if now < self._recoil_until:
+            self.smoothed_vel = STOP
+            self._send_vel(STOP)
+            return
         elapsed = max(0.0, now - started_at)
         outcome = self._ceremony_outcome(standalone=standalone)
         if outcome == "win":
@@ -2244,15 +2410,15 @@ class OnboardDuelEngine(Node):
         pref_guard = self.bandit.preferred_guard_pose()
         self._agent_striking = False
 
-        if now < self._recoil_until and st in ("aim_lock", "combo", "counter"):
-            self._agent_state = "reset"
-            self._agent_state_since = now
-            self._agent_striking = False
-            self._agent_in_pursuit = False
-            self._agent_pursuit_count = 0
-            self._agent_dynamic_strike = ""
-            self._agent_reset_dur = 0.55
-            self._set_arms("HIGH_READY", "GUARD", 0.35)
+        if now < self._recoil_until:
+            if st != "reset":
+                self._agent_state = "reset"
+                self._agent_state_since = now
+                self._agent_striking = False
+                self._agent_in_pursuit = False
+                self._agent_pursuit_count = 0
+                self._agent_dynamic_strike = ""
+                self._agent_reset_dur = max(0.55, (self._recoil_until - now) + 0.15)
         elif st == "approach":
             self._set_arms("GUARD", pref_guard, 0.72)
             if dist <= ENGAGE_DIST + 0.14 or elapsed >= 3.2:
@@ -2453,8 +2619,9 @@ class OnboardDuelEngine(Node):
                 self._agent_footwork_until = now
 
         else:  # reset
-            self._set_arms("HIGH_READY" if self.robot_id == B else "GUARD", pref_guard, 0.48)
-            if dist >= 1.20 or elapsed >= self._agent_reset_dur:
+            if now >= self._recoil_until:
+                self._set_arms("HIGH_READY" if self.robot_id == B else "GUARD", pref_guard, 0.48)
+            if now >= self._recoil_until and (dist >= 1.20 or elapsed >= self._agent_reset_dur):
                 self._agent_state = "orbit"
                 self._agent_state_since = now
                 self._agent_footwork_until = now
@@ -2495,12 +2662,19 @@ class OnboardDuelEngine(Node):
                 0.55 * self.mid[1] + 0.45 * (peer_pose_xy[1] - 1.08 * uy) + self._agent_escape_side * 0.45 * ly,
             )
         elif st == "reset":
-            to_mid_x, to_mid_y = self.mid[0] - my_pose[0], self.mid[1] - my_pose[1]
-            open_side = 1.0 if (to_mid_x * lx + to_mid_y * ly) >= 0.0 else -1.0
-            raw_goal = (
-                peer_pose_xy[0] - 1.22 * ux + open_side * 0.34 * lx,
-                peer_pose_xy[1] - 1.22 * uy + open_side * 0.34 * ly,
-            )
+            if now < self._recoil_until:
+                if self._recoil_mode == "self_hook":
+                    raw_goal = (my_pose[0], my_pose[1])
+                else:
+                    back_d = max(dist + 0.18, 1.24)
+                    raw_goal = (peer_pose_xy[0] - back_d * ux, peer_pose_xy[1] - back_d * uy)
+            else:
+                to_mid_x, to_mid_y = self.mid[0] - my_pose[0], self.mid[1] - my_pose[1]
+                open_side = 1.0 if (to_mid_x * lx + to_mid_y * ly) >= 0.0 else -1.0
+                raw_goal = (
+                    peer_pose_xy[0] - 1.22 * ux + open_side * 0.34 * lx,
+                    peer_pose_xy[1] - 1.22 * uy + open_side * 0.34 * ly,
+                )
         else:  # orbit
             self._set_arms("HIGH_READY" if self.robot_id == B else "GUARD", pref_guard, 0.54)
             fw = self._agent_footwork

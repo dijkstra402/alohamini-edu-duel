@@ -290,11 +290,12 @@ class SoundFX:
             return
         self._last_at[name] = now
         try:
-            subprocess.Popen(
+            proc = subprocess.Popen(
                 [self.player, str(self.files[name])],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
+            threading.Thread(target=proc.wait, daemon=True).start()
         except Exception:
             pass
 
@@ -708,20 +709,21 @@ class DuelPanelApp:
                     self._trigger_flash("#facc15", f"🏆 本局完赛  A {sa} : {sb} B", 0.90, finish_sfx)
                 elif phase == "ESTOP" and self._prev_phase != "ESTOP":
                     self._trigger_flash(C_RED, "■  已触发紧急停止", 0.80, "estop")
-                elif self._prev_scores is not None and (sa, sb) != self._prev_scores and (sa + sb) > sum(self._prev_scores):
-                    self._trigger_flash(C_GREEN, f"★ 得分！当前 A {sa} : {sb} B", 0.70, "score")
-                elif ev != self._prev_event and "变招" in ev:
-                    self._trigger_flash(C_AMBER, "👁  视觉临场变招破防！", 0.55, "clash")
-                elif ev != self._prev_event and ("盾牌" in ev or "格挡" in ev or "换权" in ev):
-                    self._trigger_flash(C_BLUE, "🛡  盾挡反击！", 0.50, "block")
-                elif impacts > self._prev_impacts:
-                    imp_kind = str(st.get("last_impact_kind", "") or "")
-                    if "shield" in imp_kind:
-                        self._trigger_flash(C_BLUE, "🛡 盾牌硬挡反震！", 0.45, "block")
-                    else:
-                        self._trigger_flash("#38bdf8", "⚡ 剑刃金属交击！", 0.45, "clash")
-                elif vcontact and not self._prev_vcontact:
-                    self._trigger_flash("#38bdf8", "⚡ 剑盾交锋碰撞！", 0.45, "clash")
+                elif phase == "FIGHTING":
+                    if self._prev_scores is not None and (sa, sb) != self._prev_scores and (sa + sb) > sum(self._prev_scores):
+                        self._trigger_flash(C_GREEN, f"★ 得分！当前 A {sa} : {sb} B", 0.70, "score")
+                    elif ev != self._prev_event and "变招" in ev:
+                        self._trigger_flash(C_AMBER, "👁  视觉临场变招破防！", 0.55, "clash")
+                    elif ev != self._prev_event and ("盾牌" in ev or "格挡" in ev or "换权" in ev):
+                        self._trigger_flash(C_BLUE, "🛡  盾挡反击！", 0.50, "block")
+                    elif impacts > self._prev_impacts:
+                        imp_kind = str(st.get("last_impact_kind", "") or "")
+                        if "shield" in imp_kind:
+                            self._trigger_flash(C_BLUE, "🛡 盾牌硬挡反震！", 0.45, "block")
+                        else:
+                            self._trigger_flash("#38bdf8", "⚡ 剑刃金属交击！", 0.45, "clash")
+                    elif vcontact and not self._prev_vcontact:
+                        self._trigger_flash("#38bdf8", "⚡ 剑盾交锋碰撞！", 0.45, "clash")
 
             self._prev_phase = phase
             self._prev_scores = (sa, sb)

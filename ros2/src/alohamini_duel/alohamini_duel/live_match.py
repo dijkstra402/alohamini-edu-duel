@@ -71,51 +71,53 @@ LEFT_ARM_JOINTS = tuple(name.replace("right_", "left_", 1) for name in RIGHT_ARM
 #    攻击招式 wrist_flex 控制在 +1.06~+1.22，避免剑盾硬顶时腕部俯仰过伸触发 3.36 A 堵转保护。
 # 2) 持盾左臂：收回护胸（硬腕前伸 0.35~0.38 m，双车硬间隙 >= 26 cm），wrist_yaw=+0.35~+0.55 让盾面正对对手。
 RIGHT_ARM_POSES = {
-    "REST":            (+0.08, -0.25, +0.35, +1.25,  0.00,  0.00),
+    "REST":            (+0.18, -0.25, +0.35, +1.25,  0.00,  0.00),
     "GUARD":           (+0.16, -1.08, +1.45, +0.20,  0.00,  0.00),
     "HIGH_READY":      (+0.10, -1.12, +1.42, -0.45,  0.00,  0.00),
+    "UNHOOK_SWORD":    (+0.62, -1.05, +1.35, +0.30, +0.28,  0.00),
     "SALUTE":          (+0.08, -1.24, +1.28, -0.78, +0.12, -0.35),
     "SALUTE_UP":       (+0.02, -0.68, +1.55, -0.76,  0.00,  0.00),
     "SALUTE_DROP":     (+0.62, -0.88, +1.15, +1.15, +0.35, -0.45),
-    "VICTORY_HIGH_L":  (-0.52, -0.76, +1.52, -0.78, -0.45, +0.72),
-    "VICTORY_HIGH_R":  (+0.68, -0.76, +1.52, -0.78, +0.45, -0.72),
+    "VICTORY_HIGH_L":  (-0.08, -0.76, +1.52, -0.78, -0.45, +0.72),
+    "VICTORY_HIGH_R":  (+0.78, -0.76, +1.52, -0.78, +0.45, -0.72),
     "BOW_DEFEAT":      (+0.10, -0.38, +0.48, +1.35, +0.08,  0.00),
-    "FEINT_LEFT":      (-0.32, -1.12, +1.48, +0.35, -0.35,  0.00),
+    "FEINT_LEFT":      (-0.02, -1.12, +1.48, +0.35, -0.35,  0.00),
     "FEINT_RIGHT":     (+0.48, -1.12, +1.48, +0.35, +0.35,  0.00),
     "SPIN_FLOURISH":   (+0.34, -1.12, +1.40, -0.32, +0.42, -0.78),
-    "QUICK_JAB":       (-0.06, -1.22, +1.46, +1.06,  0.00,  0.00),
-    "THRUST_LEFT":     (-0.18, -1.26, +1.50, +1.15, -0.18,  0.00),
+    "QUICK_JAB":       (+0.06, -1.22, +1.46, +1.06,  0.00,  0.00),
+    "THRUST_LEFT":     (-0.02, -1.26, +1.50, +1.15, -0.24,  0.00),
     "THRUST_RIGHT":    (+0.26, -1.26, +1.50, +1.15, +0.18,  0.00),
     # 招式1：力劈华山（高举蓄力 wf=-0.65 -> 收敛下压前劈 wf=+1.18，防硬顶堵转）
     "OVERHEAD_PREP":   (+0.06, -1.18, +1.35, -0.65,  0.00,  0.00),
-    "OVERHEAD_CLEAVE": (+0.02, -1.28, +1.50, +1.18,  0.00,  0.00),
+    "OVERHEAD_CLEAVE": (+0.08, -1.28, +1.50, +1.18,  0.00,  0.00),
     # 招式2：疾风直刺（立剑收肘 -> 收敛直刺 wf=+1.20）
     "PIERCE_PREP":     (+0.12, -1.05, +1.50, +0.45,  0.00,  0.00),
-    "PIERCE_THRUST":   (-0.04, -1.28, +1.52, +1.20,  0.00,  0.00),
-    # 招式3：左右大横扫与交叉 X 斩（带腕旋斜劈动作）
-    "SWEEP_LEFT":      (-0.48, -1.22, +1.48, +1.12, -0.35, +0.50),
-    "SWEEP_RIGHT":     (+0.52, -1.22, +1.48, +1.12, +0.35, -0.50),
-    "CROSS_SLASH_L":   (-0.54, -1.24, +1.50, +1.14, -0.34, +0.58),
-    "CROSS_SLASH_R":   (+0.56, -1.24, +1.50, +1.14, +0.34, -0.58),
+    "PIERCE_THRUST":   (+0.06, -1.28, +1.52, +1.20,  0.00,  0.00),
+    # 招式3：左右大横扫与交叉 X 斩（右半区挥砍防自身剑盾打架 + 带腕旋斜劈动作）
+    "SWEEP_LEFT":      (-0.04, -1.22, +1.48, +1.12, -0.42, +0.55),
+    "SWEEP_RIGHT":     (+0.62, -1.22, +1.48, +1.12, +0.38, -0.50),
+    "CROSS_SLASH_L":   (-0.05, -1.24, +1.50, +1.14, -0.44, +0.62),
+    "CROSS_SLASH_R":   (+0.66, -1.24, +1.50, +1.14, +0.38, -0.58),
     # 招式4：低位撩剑上挑与扫下盘
     "LOW_PREP":        (+0.20, -1.10, +1.46, +1.22, +0.15,  0.00),
-    "LOW_UPPERCUT":    (-0.14, -1.30, +1.55, +0.75, -0.20,  0.00),
-    "LOW_SWEEP":       (-0.48, -1.14, +1.48, +1.20, -0.38, +0.62),
+    "LOW_UPPERCUT":    (+0.02, -1.30, +1.55, +0.75, -0.22,  0.00),
+    "LOW_SWEEP":       (-0.04, -1.14, +1.48, +1.20, -0.42, +0.65),
 }
 LEFT_ARM_POSES = {
-    "REST":                (-0.08, -0.25, +0.35, +1.25,  0.00,  0.00),
-    "GUARD":               (-0.12, -1.02, +1.42, +0.18, +0.45, +1.45),
-    "SHIELD_TAUNT":        (-0.48, -1.08, +1.42, +0.08, +0.20, +1.45),
+    "REST":                (-0.18, -0.25, +0.35, +1.25,  0.00, +1.45),
+    "GUARD":               (-0.26, -1.02, +1.42, +0.18, +0.52, +1.45),
+    "SHIELD_TAUNT":        (-0.58, -1.08, +1.42, +0.08, +0.20, +1.45),
     "SHIELD_SALUTE":       (-0.55, -0.82, +1.48, -0.25, +0.25, +1.45),
     "SHIELD_VICTORY":      (-0.45, -0.72, +1.54, -0.65, +0.15, +1.45),
-    "SHIELD_VICTORY_R":    (-0.75, -0.72, +1.54, -0.65, -0.15, +1.45),
+    "SHIELD_VICTORY_R":    (-0.60, -0.72, +1.54, -0.65, -0.15, +1.45),
     "SHIELD_BOW":          (-0.10, -0.35, +0.45, +1.20, +0.15, +1.45),
-    "SHIELD_COUNTER_PUSH": (-0.02, -1.24, +1.54, +0.12, +0.48, +1.45),
-    "BLOCK_LEFT":          (-0.30, -1.10, +1.48, +0.15, +0.35, +1.45),
-    "BLOCK_RIGHT":         (+0.12, -1.12, +1.50, +0.15, +0.55, +1.45),
-    "BLOCK_HIGH":          (-0.10, -1.10, +1.48, -0.05, +0.45, +1.45),
-    "SHIELD_BASH":         (-0.06, -1.20, +1.52, +0.15, +0.45, +1.45),
-    "SHIELD_WIDE":         (-0.42, -1.05, +1.45, +0.15, +0.25, +1.45),
+    "SHIELD_COUNTER_PUSH": (-0.22, -1.24, +1.54, +0.12, +0.55, +1.45),
+    "BLOCK_LEFT":          (-0.44, -1.10, +1.48, +0.15, +0.35, +1.45),
+    "BLOCK_RIGHT":         (-0.18, -1.12, +1.50, +0.15, +0.62, +1.45),
+    "BLOCK_HIGH":          (-0.24, -1.10, +1.48, -0.05, +0.52, +1.45),
+    "SHIELD_BASH":         (-0.22, -1.20, +1.52, +0.15, +0.55, +1.45),
+    "SHIELD_WIDE":         (-0.54, -1.05, +1.45, +0.15, +0.25, +1.45),
+    "UNHOOK_SHIELD":       (-0.68, -1.12, +1.48, +0.12, +0.15, +1.45),
 }
 # 实测 A 车 arm_left_wrist_roll 标定零点与 B 车相差 1036 ticks (~91°)，加 -1.50 rad 偏置使两车举盾均竖直正对对手
 LEFT_SHIELD_ROLL_OFFSET = {A: -1.50, B: 0.0}
@@ -141,6 +143,69 @@ RIGHT_SHIELD_POSES = {
 
 # 各车持剑手配置：A、B 两车均右臂持剑（4号舵机大下劈）、左臂持盾
 SWORD_HAND = {A: "right", B: "right"}
+
+SELF_HOOK_PREVENT_DIST_M = 0.34
+SELF_HOOK_PREVENT_DX_M = 0.30
+SELF_HOOK_DETECT_DIST_M = 0.36
+SELF_HOOK_DETECT_DX_M = 0.30
+
+
+def _tf4(xyz: tuple[float, float, float], rpy: tuple[float, float, float]) -> list[list[float]]:
+    rx, ry, rz = rpy
+    cx, sx = math.cos(rx), math.sin(rx)
+    cy, sy = math.cos(ry), math.sin(ry)
+    cz, sz = math.cos(rz), math.sin(rz)
+    return [
+        [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx, xyz[0]],
+        [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx, xyz[1]],
+        [-sy, cy * sx, cy * cx, xyz[2]],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+
+
+def _mat4_mul(a: list[list[float]], b: list[list[float]]) -> list[list[float]]:
+    return [
+        [sum(a[i][k] * b[k][j] for k in range(4)) for j in range(4)]
+        for i in range(4)
+    ]
+
+
+def arm_wrist_pose_fk(side: str, q) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """根据 alohamini2 URDF 链计算腕部原点坐标与 Fixed_Jaw +Z 剑身朝向单位向量。"""
+    pan, lift, elbow, wflex, wyaw, wroll = (float(v) for v in q[:6])
+    bx = 0.18726 if side == "left" else -0.18726
+    t = _tf4((bx, -0.0599, 0.096196 + 0.4775), (0.0, 0.0, 0.0))
+    t = _mat4_mul(t, _tf4((0.0, 0.0, 0.039671), (0.0, 0.0, -pan)))
+    t = _mat4_mul(t, _tf4((0.0, -0.057994, 0.10856), (0.0, 1.5708, 0.0)))
+    t = _mat4_mul(t, _tf4((0.0, 0.0, 0.0), (0.0, 0.0, -lift)))
+    t = _mat4_mul(t, _tf4((-0.041124, 0.12849, 0.0), (0.0, 0.0, -elbow)))
+    t = _mat4_mul(t, _tf4((0.0031575, -0.19841, 0.0), (0.0, 0.0, wflex)))
+    t = _mat4_mul(t, _tf4((0.0012953, -0.02813, -0.0038124), (3.1416, 1.5708, 0.0)))
+    t = _mat4_mul(t, _tf4((0.0, 0.0, 0.0), (0.0, 0.0, -wyaw)))
+    t = _mat4_mul(t, _tf4((0.0, 0.060993, -0.022027), (-1.5708, 0.0, 0.0)))
+    t = _mat4_mul(t, _tf4((0.0, 0.0, 0.0), (0.0, 0.0, wroll)))
+    wrist = (t[0][3], t[1][3], t[2][3])
+    blade_dir = (t[0][2], t[1][2], t[2][2])
+    return wrist, blade_dir
+
+
+def sword_shield_clearance_m(right_q, left_q, *, blade_len_m: float = 0.48) -> tuple[float, float]:
+    """返回本机右剑身线段到左盾心的 3D 最小距离 (m) 与左右腕 X 向水平间隙 (m)。"""
+    pr, dr = arm_wrist_pose_fk("right", right_q)
+    pl, _ = arm_wrist_pose_fk("left", left_q)
+    abx, aby, abz = blade_len_m * dr[0], blade_len_m * dr[1], blade_len_m * dr[2]
+    ab2 = abx * abx + aby * aby + abz * abz
+    if ab2 <= 1e-12:
+        t = 0.0
+    else:
+        dot = (pl[0] - pr[0]) * abx + (pl[1] - pr[1]) * aby + (pl[2] - pr[2]) * abz
+        t = max(0.0, min(1.0, dot / ab2))
+    cx = pr[0] + t * abx
+    cy = pr[1] + t * aby
+    cz = pr[2] + t * abz
+    blade_d = math.sqrt((pl[0] - cx) ** 2 + (pl[1] - cy) ** 2 + (pl[2] - cz) ** 2)
+    wrist_dx = pl[0] - pr[0]
+    return blade_d, wrist_dx
 
 
 def _arm_goal(joint_names, positions, duration_s, *, start_positions=None, curve_steps: int = 5):
