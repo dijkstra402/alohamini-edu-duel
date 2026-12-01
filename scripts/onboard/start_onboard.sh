@@ -16,7 +16,7 @@ STACK_NAME="alohamini-duel-onboard"
 
 log() { echo "[onboard-${ROBOT_ID}] $*"; }
 
-echo "$PI_PASS" | sudo -S true >/dev/null 2>&1
+sudo -n true 2>/dev/null || echo "$PI_PASS" | sudo -S true >/dev/null 2>&1 || true
 
 # 1. 关闭端侧不再需要的 zenoh-bridge-ros2dds 释放内存，禁用熄屏，关闭 wlan0 省电模式，并静默同 Hub 上闲置的 UVC 摄像头以防 USB Hub 欠压重置
 pkill -x "zenoh-bridge-ros2dds" 2>/dev/null || pkill -f "[z]enoh-bridge-ros2dds" 2>/dev/null || true
@@ -149,6 +149,19 @@ if [ "$STANDALONE" = "1" ]; then
   EXTRA_DUEL_ARGS="--standalone ${ONBOARD_MAP_ARGS}"
   log "运行模式：100% 免联网纯激光雷达独立博弈 (start_base=false, map_free=${MAP_FREE})"
 else
+  WAIT_FOR_WIFI="${WAIT_FOR_WIFI:-0}"
+  if [ "$WAIT_FOR_WIFI" -gt 0 ] 2>/dev/null; then
+    for _ in $(seq 1 "$WAIT_FOR_WIFI"); do
+      LOCAL_WLAN_IP=$(ip -4 -o addr show wlan0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1 || true)
+      [ -n "$LOCAL_WLAN_IP" ] && break
+      sleep 1
+    done
+    # 开机初期同时等待左臂串口 udev 规则就绪（最多 10 秒）
+    for _ in $(seq 1 10); do
+      [ -e /dev/am_arm_follower_left ] && break
+      sleep 1
+    done
+  fi
   LOCAL_WLAN_IP=$(ip -4 -o addr show wlan0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1 || true)
   BIND_IP="${LOCAL_WLAN_IP:-0.0.0.0}"
   if [[ "$LOCAL_WLAN_IP" == 10.42.0.* ]]; then
@@ -158,6 +171,9 @@ else
     PEER_IP=$([ "$ROBOT_ID" = "sword_a" ] && echo "192.168.3.141" || echo "192.168.3.63")
     LINK_TIMEOUT="${LINK_TIMEOUT:-1.10}"
   elif [ -n "$LOCAL_WLAN_IP" ]; then
+    PEER_IP=""
+    LINK_TIMEOUT="${LINK_TIMEOUT:-1.10}"
+  elif [ "$MAP_FREE" = "1" ]; then
     PEER_IP=""
     LINK_TIMEOUT="${LINK_TIMEOUT:-1.10}"
   else
