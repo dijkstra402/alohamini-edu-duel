@@ -1508,7 +1508,7 @@ class OnboardDuelEngine(Node):
         # 右剑臂向中线内扫或上挑时，左盾臂自动外展让位至 SHIELD_WIDE（间隙 >= 0.49m），杜绝本机剑盾勾卡
         if (
             SWORD_HAND.get(self.robot_id, "right") != "left"
-            and sword_pose in ("SWEEP_LEFT", "CROSS_SLASH_L", "LOW_SWEEP", "FEINT_LEFT", "THRUST_LEFT", "LOW_UPPERCUT")
+            and sword_pose in ("SWEEP_LEFT", "CROSS_SLASH_L", "LOW_SWEEP", "FEINT_LEFT", "THRUST_LEFT", "LOW_UPPERCUT", "BACKHAND_SNAP", "TEMPEST_LOW")
             and shield_pose in ("GUARD", "BLOCK_RIGHT", "BLOCK_HIGH", "SHIELD_BASH", "SHIELD_COUNTER_PUSH")
         ):
             shield_pose = "SHIELD_WIDE"
@@ -1516,7 +1516,7 @@ class OnboardDuelEngine(Node):
             left_t = LEFT_SWORD_POSES[sword_pose]
             right_t = RIGHT_SHIELD_POSES[shield_pose]
         else:
-            right_t = RIGHT_ARM_POSES[sword_pose]
+            right_t = (*RIGHT_ARM_POSES[sword_pose][:5], 0.0)
             left_t = LEFT_ARM_POSES[shield_pose]
             roll_off = LEFT_SHIELD_ROLL_OFFSET.get(self.robot_id, 0.0)
             if roll_off != 0.0:
