@@ -116,87 +116,87 @@ SA_MIN_RUN_VOLT = 9.9
 SA_OPP_STILL_RADIUS_M = 0.055
 SA_OPP_STILL_STOP_S = 4.2
 
-# 8 套明快剑盾连招（凌厉出剑节拍 0.36~0.46s + 1.04m 安全接触距 + 干脆点斩/防反连招）
+# 16 套高观赏性剑盾连招（防勾盾安全点触距：直刺/竖劈 1.15m、横扫/斜斩 1.20~1.22m，Z字折线滑步）
 SA_COMBOS: dict[str, list[tuple[float, str, str, float, float, str, bool]]] = {
     "overhead_cleave": [
-        (0.44, "OVERHEAD_PREP", "GUARD", 1.16, +0.14, "高举蓄力！", False),
-        (0.40, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "力劈华山前劈！", True),
+        (0.44, "OVERHEAD_PREP", "GUARD", 1.24, +0.20, "侧身拉弓高举蓄力！", False),
+        (0.40, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 1.15, -0.06, "力劈华山正劈！", True),
     ],
     "pierce_lunge": [
-        (0.40, "PIERCE_PREP", "BLOCK_HIGH", 1.18, -0.12, "收肘瞄准！", False),
-        (0.36, "PIERCE_THRUST", "SHIELD_BASH", 1.04, 0.00, "疾风直刺点盾！", True),
+        (0.40, "PIERCE_PREP", "BLOCK_HIGH", 1.24, -0.18, "斜步收肘瞄准！", False),
+        (0.38, "PIERCE_THRUST", "SHIELD_BASH", 1.15, +0.08, "疾风弓步直刺！", True),
     ],
     "double_sweep": [
-        (0.42, "SWEEP_RIGHT", "SHIELD_WIDE", 1.12, +0.10, "右翼展剑横拉！", False),
-        (0.38, "SWEEP_LEFT", "SHIELD_WIDE", 1.04, -0.04, "左侧疾风横扫！", True),
-        (0.40, "THRUST_RIGHT", "SHIELD_COUNTER_PUSH", 1.04, +0.04, "跟进二连斜劈！", True),
+        (0.42, "SWEEP_RIGHT", "SHIELD_WIDE", 1.24, +0.20, "右翼拧腰横拉！", False),
+        (0.40, "SWEEP_LEFT", "SHIELD_WIDE", 1.20, -0.16, "旋身疾风横扫！", True),
+        (0.40, "THRUST_RIGHT", "SHIELD_COUNTER_PUSH", 1.15, +0.10, "斜切跟进突刺！", True),
     ],
     "bait_riposte": [
-        (0.46, "HIGH_READY", "SHIELD_TAUNT", 1.28, -0.16, "虚步诱敌深入！", False),
-        (0.38, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "回马枪闪电直刺！", True),
+        (0.46, "HIGH_READY", "SHIELD_TAUNT", 1.32, -0.22, "虚步撤身诱敌！", False),
+        (0.38, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 1.15, +0.12, "回马枪闪电直刺！", True),
     ],
     "low_uppercut": [
-        (0.40, "FEINT_LEFT", "GUARD", 1.14, -0.14, "左晃骗盾！", False),
-        (0.42, "LOW_SWEEP", "SHIELD_WIDE", 1.10, +0.10, "快速扫下盘！", False),
-        (0.38, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "低位撩剑挑击！", True),
+        (0.40, "FEINT_LEFT", "GUARD", 1.24, -0.20, "Z字左晃骗盾！", False),
+        (0.40, "LOW_SWEEP", "SHIELD_WIDE", 1.22, +0.18, "右滑步掠扫下盘！", False),
+        (0.40, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 1.20, -0.06, "拧腰撩剑挑击！", True),
     ],
     "cross_x_slash": [
-        (0.42, "OVERHEAD_PREP", "SHIELD_TAUNT", 1.16, +0.16, "十字斩起手蓄势！", False),
-        (0.38, "CROSS_SLASH_L", "SHIELD_WIDE", 1.04, -0.10, "斜角十字左斩！", True),
-        (0.38, "CROSS_SLASH_R", "SHIELD_COUNTER_PUSH", 1.04, +0.10, "反手交叉右劈！", True),
+        (0.42, "OVERHEAD_PREP", "SHIELD_TAUNT", 1.24, +0.22, "十字斩侧身蓄势！", False),
+        (0.40, "CROSS_SLASH_L", "SHIELD_WIDE", 1.21, -0.16, "左拧腰斜角斩！", True),
+        (0.40, "CROSS_SLASH_R", "SHIELD_WIDE", 1.21, +0.16, "右旋身交叉劈！", True),
     ],
     "feint_blitz": [
-        (0.40, "FEINT_RIGHT", "GUARD", 1.14, +0.16, "右虚晃晃开重心！", False),
-        (0.36, "QUICK_JAB", "SHIELD_COUNTER_PUSH", 1.04, -0.02, "闪电抢刺中路！", True),
-        (0.40, "SWEEP_LEFT", "SHIELD_WIDE", 1.04, -0.08, "衔接横扫追砍！", True),
+        (0.40, "FEINT_RIGHT", "GUARD", 1.24, +0.24, "Z字右晃拉重心！", False),
+        (0.36, "QUICK_JAB", "SHIELD_COUNTER_PUSH", 1.15, -0.14, "左斜切抢刺外门！", True),
+        (0.40, "SWEEP_LEFT", "SHIELD_WIDE", 1.20, -0.08, "旋腰横扫追击！", True),
     ],
     "whirlwind_flurry": [
-        (0.42, "SPIN_FLOURISH", "SHIELD_TAUNT", 1.18, -0.14, "旋腕花式亮剑！", False),
-        (0.40, "SWEEP_RIGHT", "SHIELD_WIDE", 1.06, +0.12, "旋身右弧劈！", True),
-        (0.38, "PIERCE_THRUST", "SHIELD_BASH", 1.04, 0.00, "收尾疾刺点盾！", True),
+        (0.42, "SPIN_FLOURISH", "SHIELD_TAUNT", 1.25, -0.22, "弧步亮剑起势！", False),
+        (0.40, "SWEEP_RIGHT", "SHIELD_WIDE", 1.21, +0.20, "绕桩右旋弧劈！", True),
+        (0.38, "PIERCE_THRUST", "SHIELD_BASH", 1.15, -0.06, "收尾弓步点刺！", True),
     ],
-    # 新增 8 套高观赏性剑盾绝学连招（3~4 拍连贯大动作 + 蛇形横移 + 1.04m 安全接触距）
+    # 8 套高观赏性剑盾绝学连招（全向 Z 字幻影步 + 转腰大开大合 + >=1.15~1.22m 零勾盾安全距）
     "infinity_flourish": [
-        (0.44, "SKY_FLOURISH_L", "SHIELD_FORTRESS", 1.18, -0.14, "高举蓄势待发！", False),
-        (0.42, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "破空重劈直击！", True),
-        (0.40, "SWEEP_LEFT", "SHIELD_WIDE", 1.04, -0.10, "贴身横扫追斩！", True),
+        (0.44, "SKY_FLOURISH_L", "SHIELD_FORTRESS", 1.26, -0.20, "高举侧身蓄威！", False),
+        (0.42, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 1.15, +0.10, "破空重劈直击！", True),
+        (0.40, "SWEEP_LEFT", "SHIELD_WIDE", 1.20, -0.16, "旋腰横扫追斩！", True),
     ],
     "dragon_ascent": [
-        (0.42, "LOW_PREP", "SHIELD_FORTRESS", 1.20, -0.14, "重盾压阵伏身蓄力！", False),
-        (0.40, "DRAGON_RISE", "SHIELD_SKY_RAISE", 1.08, +0.12, "潜龙冲天大挑斩！", True),
-        (0.38, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "顺势泰山压顶重劈！", True),
+        (0.42, "LOW_PREP", "SHIELD_FORTRESS", 1.26, -0.20, "重盾压阵伏身蓄力！", False),
+        (0.40, "DRAGON_RISE", "SHIELD_SKY_RAISE", 1.20, +0.16, "潜龙冲天挑斩！", True),
+        (0.40, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 1.15, 0.00, "泰山压顶重劈！", True),
     ],
     "backhand_whip": [
-        (0.44, "BACKHAND_COIL", "SHIELD_OPEN_BAIT", 1.22, +0.18, "背剑藏锋大开中门！", False),
-        (0.38, "BACKHAND_SNAP", "SHIELD_PARRY_SWEEP", 1.04, -0.12, "反手翻腕鞭抽快斩！", True),
-        (0.38, "CROSS_SLASH_L", "SHIELD_WIDE", 1.04, +0.06, "逆向十字封喉劈！", True),
+        (0.44, "BACKHAND_COIL", "SHIELD_OPEN_BAIT", 1.28, +0.24, "转腰背剑卖破绽！", False),
+        (0.40, "BACKHAND_SNAP", "SHIELD_PARRY_SWEEP", 1.20, -0.18, "拧腰反手鞭斩！", True),
+        (0.40, "CROSS_SLASH_L", "SHIELD_WIDE", 1.21, +0.10, "逆向斜劈封门！", True),
     ],
     "tempest_four_hit": [
-        (0.38, "FEINT_LEFT", "GUARD", 1.16, -0.16, "疾步左晃夺先手！", False),
-        (0.34, "TEMPEST_HIGH", "SHIELD_FORTRESS", 1.04, +0.08, "疾风高路压顶劈！", True),
-        (0.36, "TEMPEST_LOW", "SHIELD_WIDE", 1.04, -0.10, "急落低扫下盘！", True),
-        (0.36, "QUICK_JAB", "SHIELD_BASH", 1.04, 0.00, "四连绝杀闪电点刺！", True),
+        (0.38, "FEINT_LEFT", "GUARD", 1.24, -0.22, "Z字左滑夺先手！", False),
+        (0.36, "TEMPEST_HIGH", "SHIELD_FORTRESS", 1.16, +0.16, "右切高路快劈！", True),
+        (0.38, "TEMPEST_LOW", "SHIELD_WIDE", 1.21, -0.16, "左旋低扫下盘！", True),
+        (0.36, "QUICK_JAB", "SHIELD_BASH", 1.15, +0.06, "四连绝杀点刺！", True),
     ],
     "shield_ram_riposte": [
-        (0.42, "FENCING_EN_GARDE", "SHIELD_FORTRESS", 1.18, +0.12, "重盾铁壁稳步前压！", False),
-        (0.38, "HIGH_READY", "SHIELD_PARRY_SWEEP", 1.08, -0.14, "大弧横拨荡开来剑！", False),
-        (0.38, "FINISHER_CLEAVE", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "破防瞬间雷霆重斩！", True),
+        (0.42, "FENCING_EN_GARDE", "SHIELD_FORTRESS", 1.24, +0.18, "铁壁斜步前压！", False),
+        (0.38, "HIGH_READY", "SHIELD_PARRY_SWEEP", 1.20, -0.18, "大弧横拨破防！", False),
+        (0.40, "FINISHER_CLEAVE", "SHIELD_COUNTER_PUSH", 1.15, +0.06, "破势雷霆重斩！", True),
     ],
     "twister_waltz": [
-        (0.44, "BACKHAND_COIL", "SHIELD_FORTRESS", 1.18, +0.18, "右展剑跨步蓄势！", False),
-        (0.40, "SWEEP_RIGHT", "SHIELD_WIDE", 1.04, -0.14, "弧线圆月斩腰！", True),
-        (0.40, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "回挑收剑点杀！", True),
+        (0.44, "BACKHAND_COIL", "SHIELD_FORTRESS", 1.26, +0.24, "满弓右展滑步！", False),
+        (0.40, "SWEEP_RIGHT", "SHIELD_WIDE", 1.21, -0.20, "旋身圆月弧斩！", True),
+        (0.40, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 1.20, +0.10, "回身撩挑点杀！", True),
     ],
     "imperial_finisher": [
-        (0.46, "FINISHER_APEX", "SHIELD_SKY_RAISE", 1.24, -0.16, "剑盾齐举高空蓄威！", False),
-        (0.38, "FINISHER_CLEAVE", "SHIELD_FORTRESS", 1.04, 0.00, "天穹绝杀凌空劈落！", True),
-        (0.38, "THRUST_RIGHT", "SHIELD_BASH", 1.04, +0.08, "斜肩追心补刺！", True),
+        (0.46, "FINISHER_APEX", "SHIELD_SKY_RAISE", 1.28, -0.20, "剑盾齐举蓄威！", False),
+        (0.40, "FINISHER_CLEAVE", "SHIELD_FORTRESS", 1.15, +0.08, "天穹绝杀重劈！", True),
+        (0.38, "THRUST_RIGHT", "SHIELD_BASH", 1.15, -0.10, "错步追心补刺！", True),
     ],
     "fencer_trifecta": [
-        (0.38, "FENCING_EN_GARDE", "GUARD", 1.18, +0.14, "西洋剑士标准亮剑！", False),
-        (0.34, "QUICK_JAB", "SHIELD_WIDE", 1.06, -0.06, "前点试探佯攻！", True),
-        (0.36, "THRUST_LEFT", "SHIELD_PARRY_SWEEP", 1.04, +0.10, "左翼穿云快刺！", True),
-        (0.36, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "三连刺终结一击！", True),
+        (0.38, "FENCING_EN_GARDE", "GUARD", 1.24, +0.20, "西洋剑士亮剑！", False),
+        (0.36, "QUICK_JAB", "SHIELD_WIDE", 1.16, -0.14, "前点试探佯攻！", True),
+        (0.38, "THRUST_LEFT", "SHIELD_PARRY_SWEEP", 1.16, +0.16, "Z字左翼快刺！", True),
+        (0.38, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 1.15, 0.00, "三连决胜长刺！", True),
     ],
 }
 COMBO_ZH = {
@@ -243,9 +243,74 @@ SA_COMBO_POOL = {
     ],
 }
 COUNTER_POSES = (
-    "PIERCE_THRUST", "OVERHEAD_CLEAVE", "SWEEP_LEFT", "LOW_UPPERCUT",
-    "CROSS_SLASH_L", "CROSS_SLASH_R", "LOW_SWEEP",
-    "DRAGON_RISE", "BACKHAND_SNAP", "TEMPEST_HIGH", "FINISHER_CLEAVE",
+    "PIERCE_THRUST", "OVERHEAD_CLEAVE", "QUICK_JAB", "THRUST_RIGHT",
+    "THRUST_LEFT", "DRAGON_RISE", "TEMPEST_HIGH", "FINISHER_CLEAVE",
+)
+# 近身 (<1.13m) 严禁横向大幅挥扫，防止剑刃深入对方圆盾边缘后侧造成勾卡
+LATERAL_SWEEP_POSES = {
+    "SWEEP_LEFT", "SWEEP_RIGHT", "CROSS_SLASH_L", "CROSS_SLASH_R",
+    "BACKHAND_SNAP", "TEMPEST_LOW", "LOW_SWEEP", "LOW_UPPERCUT",
+}
+# 「拧腰借力 · 人剑合一」：各剑势配套底盘偏航转腰角（度），剑相对自身立柱零位移，外显挥砍扇面翻倍至 70°~85°
+POSE_BODY_YAW_DEG: dict[str, float] = {
+    "BACKHAND_COIL": -20.0,
+    "SPIN_FLOURISH": -18.0,
+    "FEINT_RIGHT": -16.0,
+    "SKY_FLOURISH_R": -16.0,
+    "OVERHEAD_PREP": -12.0,
+    "FINISHER_APEX": -14.0,
+    "FENCING_EN_GARDE": -12.0,
+    "FEINT_LEFT": +15.0,
+    "SKY_FLOURISH_L": +16.0,
+    "SWEEP_LEFT": +18.0,
+    "CROSS_SLASH_L": +18.0,
+    "BACKHAND_SNAP": +18.0,
+    "LOW_SWEEP": +16.0,
+    "TEMPEST_LOW": +16.0,
+    "SWEEP_RIGHT": -18.0,
+    "CROSS_SLASH_R": -18.0,
+    "THRUST_LEFT": +10.0,
+    "LOW_UPPERCUT": +12.0,
+    "THRUST_RIGHT": -10.0,
+    "TEMPEST_HIGH": -10.0,
+    "DRAGON_RISE": +10.0,
+    "PIERCE_THRUST": +5.0,
+    "QUICK_JAB": +5.0,
+    "OVERHEAD_CLEAVE": +4.0,
+    "FINISHER_CLEAVE": +6.0,
+}
+# 「武打拆招对戏」：根据对端实时来剑姿态映射精准格挡盾势与侧身卸力偏航角（面对面镜像方向）
+SWORD_TO_PARRY_SHIELD: dict[str, tuple[str, float]] = {
+    "OVERHEAD_PREP": ("BLOCK_HIGH", +10.0),
+    "OVERHEAD_CLEAVE": ("BLOCK_HIGH", +12.0),
+    "FINISHER_APEX": ("SHIELD_SKY_RAISE", +10.0),
+    "FINISHER_CLEAVE": ("BLOCK_HIGH", +12.0),
+    "DRAGON_RISE": ("SHIELD_SKY_RAISE", -10.0),
+    "TEMPEST_HIGH": ("BLOCK_HIGH", -10.0),
+    "SKY_FLOURISH_L": ("BLOCK_HIGH", +8.0),
+    "SKY_FLOURISH_R": ("SHIELD_PARRY_SWEEP", +12.0),
+    "SWEEP_LEFT": ("BLOCK_RIGHT", -12.0),
+    "CROSS_SLASH_L": ("BLOCK_RIGHT", -12.0),
+    "BACKHAND_SNAP": ("BLOCK_RIGHT", -14.0),
+    "LOW_SWEEP": ("SHIELD_FORTRESS", -10.0),
+    "TEMPEST_LOW": ("BLOCK_RIGHT", -10.0),
+    "THRUST_LEFT": ("BLOCK_RIGHT", -10.0),
+    "FEINT_LEFT": ("BLOCK_RIGHT", -8.0),
+    "SWEEP_RIGHT": ("SHIELD_PARRY_SWEEP", +14.0),
+    "CROSS_SLASH_R": ("SHIELD_PARRY_SWEEP", +14.0),
+    "THRUST_RIGHT": ("BLOCK_LEFT", +12.0),
+    "FEINT_RIGHT": ("BLOCK_LEFT", +10.0),
+    "BACKHAND_COIL": ("BLOCK_LEFT", +12.0),
+    "SPIN_FLOURISH": ("SHIELD_PARRY_SWEEP", +12.0),
+    "PIERCE_PREP": ("SHIELD_FORTRESS", +8.0),
+    "PIERCE_THRUST": ("SHIELD_COUNTER_PUSH", +12.0),
+    "QUICK_JAB": ("SHIELD_COUNTER_PUSH", -10.0),
+    "LOW_UPPERCUT": ("SHIELD_FORTRESS", +10.0),
+}
+FINISH_HOLD_POSES: tuple[tuple[str, str, float], ...] = (
+    ("FENCING_EN_GARDE", "SHIELD_PARRY_SWEEP", -15.0),
+    ("SKY_FLOURISH_R", "SHIELD_TAUNT", -16.0),
+    ("HIGH_READY", "SHIELD_FORTRESS", +14.0),
 )
 
 
@@ -284,8 +349,8 @@ class ArmImpactDetector:
         spike_thresh: float = 165.0,
         cur_thresh: float = 45.0,
         cooldown_s: float = 0.65,
-        wrist_cur_a: float = 1.45,
-        arm_cur_a: float = 1.75,
+        wrist_cur_a: float = 1.35,
+        arm_cur_a: float = 1.65,
         recoil_cooldown_s: float = 0.15,
     ):
         self.spike_thresh = float(spike_thresh)
@@ -366,7 +431,7 @@ class ArmImpactDetector:
                     sword_spike = max(sword_spike, spike)
                     sword_cur_spike = max(sword_cur_spike, cur_spike)
 
-        if not in_combat_range or (now - self.last_cmd_at < 0.38):
+        if not in_combat_range or (now - self.last_cmd_at < 0.18):
             return None
         if (shield_spike >= self.spike_thresh or shield_cur_spike >= self.cur_thresh) and (
             now - self.last_hit_at["shield"] >= self.cooldown_s
@@ -1048,9 +1113,15 @@ class OnboardDuelEngine(Node):
         self._agent_aim_start: float = -math.inf
         self._agent_lunge_start: tuple[float, float] | None = None
         self._agent_striking: bool = False
+        self._cur_sword_pose: str = "GUARD"
+        self._finish_hold_idx: int = 0
+        self._showdown_until: float = 0.0
+        self._showdown_started_at: float = 0.0
+        self._showdown_last_clash: int = 0
         self.peer_combat_state: str = "orbit"
         self.peer_striking: bool = False
         self.peer_combo_name: str = "pierce_lunge"
+        self.peer_sword_pose: str = "GUARD"
         self.peer_vision_open_side: str = "NONE"
         self.peer_vision_shield_ok: bool = False
         self._ref_clash_seq: int = 0
@@ -1310,7 +1381,7 @@ class OnboardDuelEngine(Node):
                 in_active_arms = self.phase in ("RAISING", "FIGHTING", "CELEBRATING")
                 in_stowing = self.phase == "STOWING"
                 in_fight = self.phase == "FIGHTING"
-                in_combo = self.standalone or self.combat_state in ("combo", "counter")
+                in_combo = self.standalone or self.combat_state in ("combo", "counter", "block", "parry_duet")
             if in_stowing:
                 oc = self.impact_det.check_overcurrent(motors, now)
                 if oc is not None:
@@ -1336,7 +1407,7 @@ class OnboardDuelEngine(Node):
                 and in_combo
                 and my_p is not None
                 and opp_xy is not None
-                and math.dist(my_p[:2], opp_xy) <= 1.18
+                and math.dist(my_p[:2], opp_xy) <= 1.28
             )
             hit_kind = self.impact_det.update(motors, now, in_combat_range=in_range)
             if hit_kind is not None:
@@ -1488,9 +1559,10 @@ class OnboardDuelEngine(Node):
                 self._impact_seq += 1
                 self.last_event = f"🔓 {self.robot_id} 检测到剑盾卡滞({reason}, d={blade_d:.2f}m)，双臂外展自动脱钩！"
         else:
-            self._set_arms("GUARD", "SHIELD_WIDE", 0.36, force=True)
+            # 对端盾缘防勾卡：右剑立即竖直上扬（SALUTE_UP, wf=-0.56）从圆盾上方脱出，严禁横向硬拽
+            self._set_arms("SALUTE_UP", "SHIELD_WIDE", 0.34, force=True)
             with self.lock:
-                self._recoil_until = now + 0.60
+                self._recoil_until = now + 0.65
                 self._recoil_mode = "peer_hook"
                 self._last_stall_recoil_at = now
                 self._stall_since = None
@@ -1498,7 +1570,7 @@ class OnboardDuelEngine(Node):
                 self.last_impact_kind = "sword_recoil" if "right" in jname else "shield_recoil"
                 self.impact_count += 1
                 self._impact_seq += 1
-                self.last_event = f"🛡️ {self.robot_id} 防堵转瞬弹回({reason})，直退脱钩！"
+                self.last_event = f"🛡️ {self.robot_id} 防勾盾上提瞬退({reason})，安全脱钩！"
 
     def _set_arms(self, sword_pose: str, shield_pose: str, duration_s: float = 0.65, *, force: bool = False):
         if not self._arms_ready():
@@ -1539,6 +1611,7 @@ class OnboardDuelEngine(Node):
         if not force and self._last_arms == (sword_pose, shield_pose):
             return
         self._last_arms = (sword_pose, shield_pose)
+        self._cur_sword_pose = sword_pose
         now = time.monotonic()
         dur = max(0.18, float(duration_s))
         r_start = self._arm_start_snapshot(RIGHT_ARM_JOINTS)
@@ -1918,6 +1991,9 @@ class OnboardDuelEngine(Node):
             pcn = msg.get("cn")
             if isinstance(pcn, str) and pcn in SA_COMBOS:
                 self.peer_combo_name = pcn
+            pcp = msg.get("cp")
+            if isinstance(pcp, str) and pcp in RIGHT_ARM_POSES:
+                self.peer_sword_pose = pcp
             self.peer_vision_open_side = str(msg.get("v_open", "NONE"))
             self.peer_vision_shield_ok = bool(msg.get("v_sh", False))
             im_seq = int(msg.get("im_seq", 0))
@@ -2306,6 +2382,9 @@ class OnboardDuelEngine(Node):
         self._match_hits = 0
         self._match_blocks = 0
         self._stall_since = None
+        self._showdown_until = 0.0
+        self._showdown_started_at = 0.0
+        self._showdown_last_clash = 0
         self.combat_state = self._agent_state
         self.dynamic_strike_pose = ""
 
@@ -2523,6 +2602,11 @@ class OnboardDuelEngine(Node):
             self.auto_loop_enabled = bool(m.get("al", False))
             self._peer_auto_loop_rem_s = float(m.get("al_rem", 0.0) or 0.0)
             self._auto_loop_wait_reason = str(m.get("al_w", "") or "")
+        sd = float(m.get("sd", 0.0) or 0.0)
+        if sd > 0.05:
+            if now >= self._showdown_until:
+                self._showdown_started_at = now
+            self._showdown_until = now + sd
         ev = m.get("ev")
         if ev:
             self.last_event = ev
@@ -2660,8 +2744,8 @@ class OnboardDuelEngine(Node):
 
         arm_attack_safe = (
             opp_age < 0.6
-            and yaw_err_deg <= 32.0
-            and max(SA_TOO_CLOSE_M, 0.92) <= dist <= 1.40
+            and yaw_err_deg <= 38.0
+            and max(SA_TOO_CLOSE_M, 1.02) <= dist <= 1.44
             and wall_clear >= 0.38
             and (not math.isfinite(raw_min_r) or raw_min_r >= 0.44)
         )
@@ -2691,6 +2775,41 @@ class OnboardDuelEngine(Node):
                 self._agent_reset_dur = max(0.55, (self._recoil_until - now) + 0.15)
         elif now < self._react_until:
             self._agent_striking = False
+        elif now < self._showdown_until:
+            if st != "showdown":
+                self._agent_state = "showdown"
+                self._agent_state_since = now
+                if self._showdown_started_at <= 0.0 or (now - self._showdown_started_at) > 3.0:
+                    self._showdown_started_at = now
+                self._agent_in_pursuit = False
+                self._agent_pursuit_count = 0
+                self._agent_dynamic_strike = ""
+            sd_el = max(0.0, now - self._showdown_started_at)
+            if sd_el < 0.62:
+                self._set_arms("SALUTE_UP", "SHIELD_SALUTE", 0.46)
+            else:
+                self._set_arms("FENCING_EN_GARDE", "SHIELD_TAUNT", 0.42)
+        elif st == "showdown":
+            lead_id = A if ((max(1, self.clash_count // 8)) % 2 == 1) else B
+            if standalone or self.robot_id == lead_id:
+                showcase_pool = [c for c in pool if c in SHOWCASE_COMBOS] or pool
+                self._agent_combo_name = rng.choice(showcase_pool)
+                self._agent_combo_idx = 0
+                self._agent_dynamic_strike = ""
+                self._agent_in_pursuit = True
+                self._agent_pursuit_count = 1
+                self._agent_state = "aim_lock"
+                self._agent_state_since = now
+                self._agent_aim_start = now
+                step0 = SA_COMBOS[self._agent_combo_name][0]
+                self._set_arms(step0[1], step0[2], 0.32, force=True)
+                zh = COMBO_ZH.get(self._agent_combo_name, self._agent_combo_name)
+                self.last_event = f"⚡ {self.robot_id} 巅峰对决突进绝学【{zh}】！"
+            else:
+                self._agent_state = "orbit"
+                self._agent_state_since = now
+                self._agent_footwork_until = now
+                self._agent_next_attack_at = now + 0.32
         elif st == "approach":
             self._set_arms("GUARD", pref_guard, 0.55)
             if dist <= ENGAGE_DIST + 0.14 or elapsed >= 3.2:
@@ -2703,17 +2822,34 @@ class OnboardDuelEngine(Node):
                 self._pick_agent_footwork(my_pose, peer_pose_xy, ux, uy, lx, ly, now)
 
             shield_hit_now = (now - self.last_impact_at) < 0.35 and self.last_impact_kind == "shield_block"
-            vis_incoming = self._vision_fresh(now) and self.vision_threat_active and dist <= 1.28
-            peer_rushing = (not standalone) and self.peer_striking and dist <= 1.24
-            lidar_rushing = (v_close > 0.10 and dist < 1.32) or (dist < 1.00 and v_close > 0.02)
+            vis_incoming = self._vision_fresh(now) and self.vision_threat_active and dist <= 1.32
+            peer_combo_incoming = (
+                (not standalone)
+                and self.peer_combat_state in ("aim_lock", "combo")
+                and dist <= 1.54
+                and wall_clear >= 0.55
+            )
+            peer_rushing = (not standalone) and self.peer_striking and dist <= 1.30
+            lidar_rushing = (v_close > 0.10 and dist < 1.34) or (dist < 1.06 and v_close > 0.02)
 
-            if wall_clear < 0.62 and dist < 1.22:
+            if wall_clear < 0.62 and dist < 1.24:
                 to_mid_x, to_mid_y = self.mid[0] - my_pose[0], self.mid[1] - my_pose[1]
                 self._agent_escape_side = 1.0 if (to_mid_x * lx + to_mid_y * ly) >= 0.0 else -1.0
                 self._agent_state = "sidestep_escape"
                 self._agent_state_since = now
                 self._set_arms("GUARD", "SHIELD_WIDE", 0.45, force=True)
                 self.last_event = f"🔄 {self.robot_id} 贴墙侧闪绕出墙角，抢占场中！"
+            elif peer_combo_incoming:
+                self._agent_state = "parry_duet"
+                self._agent_state_since = now
+                p_sh, _ = SWORD_TO_PARRY_SHIELD.get(
+                    self.peer_sword_pose,
+                    (pref_guard if pref_guard != "GUARD" else "BLOCK_HIGH", 10.0),
+                )
+                self._agent_block_pose = p_sh
+                self._set_arms("HIGH_READY", p_sh, 0.30, force=True)
+                p_zh = COMBO_ZH.get(self.peer_combo_name, self.peer_combo_name)
+                self.last_event = f"🛡️ {self.robot_id} 见招拆招·逐拍跟挡【{p_zh}】！"
             elif (shield_hit_now or vis_incoming or peer_rushing or lidar_rushing) and (now - self.last_clash_at > 1.05):
                 self._agent_state = "block"
                 self._agent_state_since = now
@@ -2755,8 +2891,8 @@ class OnboardDuelEngine(Node):
             steps = SA_COMBOS.get(self._agent_combo_name, SA_COMBOS["pierce_lunge"])
             step0 = steps[0]
             self._set_arms(step0[1], step0[2], 0.40)
-            lock_min_s = 0.22 if self._agent_in_pursuit else 0.28
-            aim_ok = (yaw_err_deg <= 22.0 and dist <= 1.38 and elapsed >= lock_min_s) or (elapsed >= 0.45)
+            lock_min_s = 0.18 if self._agent_in_pursuit else 0.28
+            aim_ok = (yaw_err_deg <= 28.0 and dist <= 1.42 and elapsed >= lock_min_s) or (elapsed >= 0.44)
             if aim_ok:
                 self._agent_state = "combo"
                 self._agent_state_since = now
@@ -2772,7 +2908,9 @@ class OnboardDuelEngine(Node):
                     self.last_event = f"👁️ {self.robot_id} 假动作诱盾→变招直攻{gap_lbl}（{sw}）"
                 else:
                     self._agent_dynamic_strike = ""
-                    self.last_event = f"⚔️ {self.robot_id} 锁准突刺：{nxt[5]}"
+                    self.last_event = f"⚔️ {self.robot_id} 拧腰突进：{nxt[5]}"
+                if dist < 1.13 and sw in LATERAL_SWEEP_POSES:
+                    sw = "HIGH_READY"
                 if nxt[6] and not arm_attack_safe:
                     self._set_arms("HIGH_READY", "GUARD", 0.42, force=True)
                 else:
@@ -2788,6 +2926,8 @@ class OnboardDuelEngine(Node):
                 if (is_hit and self._agent_dynamic_strike in RIGHT_ARM_POSES)
                 else sw_pose
             )
+            if dist < 1.13 and eff_sw in LATERAL_SWEEP_POSES:
+                eff_sw = "HIGH_READY"
             if is_hit and not arm_attack_safe:
                 self._set_arms("HIGH_READY", "GUARD", 0.42)
             else:
@@ -2801,7 +2941,7 @@ class OnboardDuelEngine(Node):
             eff_step_dur = max(step_dur, arm_need + 0.04)
             early_done = (
                 (sword_hit_now and step_elapsed >= 0.22)
-                or ((shield_hit_now or (vis_hit and dist <= 1.15)) and step_elapsed >= 0.34)
+                or ((shield_hit_now or (vis_hit and dist <= 1.22)) and step_elapsed >= 0.34)
             )
             if early_done or (step_elapsed >= eff_step_dur):
                 if (self._agent_combo_idx + 1 < len(steps)) and not shield_hit_now:
@@ -2814,6 +2954,8 @@ class OnboardDuelEngine(Node):
                         if dsp:
                             n_sw = dsp
                             self._agent_dynamic_strike = dsp
+                    if dist < 1.13 and n_sw in LATERAL_SWEEP_POSES:
+                        n_sw = "HIGH_READY"
                     if nxt[6] and not arm_attack_safe:
                         self._set_arms("HIGH_READY", "GUARD", 0.42, force=True)
                     else:
@@ -2826,9 +2968,19 @@ class OnboardDuelEngine(Node):
                         self.scores[self.robot_id] = self._sa_attack_count
                         self.scores[self.peer_id] = self._sa_block_count
                         self.last_clash_at = now
-                        sa_hit = (dist <= 1.18 and yaw_err_deg <= 26.0) or vis_hit or ((now - self.last_impact_at) < 0.45)
+                        sa_hit = (dist <= 1.24 and yaw_err_deg <= 32.0) or vis_hit or ((now - self.last_impact_at) < 0.45)
                         self.bandit.record_outcome(self._agent_combo_name, 0.90 if sa_hit else 0.25)
                         won_clash = sa_hit
+                        if (
+                            self.clash_count > 0
+                            and self.clash_count % 8 == 0
+                            and self.clash_count < self.target_clashes
+                            and self._showdown_last_clash != self.clash_count
+                        ):
+                            self._showdown_last_clash = self.clash_count
+                            self._showdown_started_at = now
+                            self._showdown_until = now + 1.25
+                            self.last_event = f"⚡ 巅峰对决！第 {self.clash_count} 回合中场亮剑对峙！"
                     else:
                         won_clash = (self._ref_last_winner == self.robot_id) and not self._ref_last_was_block
                     if won_clash:
@@ -2837,9 +2989,10 @@ class OnboardDuelEngine(Node):
                     if (
                         won_clash
                         and self._agent_pursuit_count < 2
-                        and dist <= 1.24
+                        and dist <= 1.28
                         and self.clash_count < self.target_clashes
-                        and ((tempo == "压迫追分" and rng.random() < 0.60) or rng.random() < 0.38)
+                        and now >= self._showdown_until
+                        and ((tempo == "压迫追分" and rng.random() < 0.55) or rng.random() < 0.34)
                     ):
                         self._agent_in_pursuit = True
                         self._agent_pursuit_count += 1
@@ -2857,9 +3010,102 @@ class OnboardDuelEngine(Node):
                         self._agent_in_pursuit = False
                         self._agent_pursuit_count = 0
                         self._agent_dynamic_strike = ""
-                        self._agent_reset_dur = 0.50
-                        self._agent_state = "reset"
+                        f_sw, f_sh, _ = FINISH_HOLD_POSES[self._finish_hold_idx % len(FINISH_HOLD_POSES)]
+                        self._finish_hold_idx += 1
+                        self._agent_state = "pose_hold"
                         self._agent_state_since = now
+                        self._set_arms(f_sw, f_sh, 0.34, force=True)
+
+        elif st == "parry_duet":
+            p_sh, _ = SWORD_TO_PARRY_SHIELD.get(
+                self.peer_sword_pose,
+                (pref_guard if pref_guard != "GUARD" else "BLOCK_HIGH", 10.0),
+            )
+            if (
+                self._vision_fresh(now)
+                and self.vision_threat_active
+                and self.peer_sword_pose in ("GUARD", "HIGH_READY", "FENCING_EN_GARDE")
+            ):
+                p_sh = self._vision_block_pose(now, p_sh)
+            self._agent_block_pose = p_sh
+            self._set_arms("HIGH_READY", p_sh, 0.28)
+            shield_hit_now = (now - self.last_impact_at) < 0.32 and self.last_impact_kind == "shield_block"
+            peer_done = (elapsed >= 0.24) and (self.peer_combat_state not in ("aim_lock", "combo"))
+            if peer_done or (shield_hit_now and elapsed >= 0.42) or elapsed >= 1.75:
+                self._match_blocks += 1
+                if (
+                    self._agent_pursuit_count < 2
+                    and dist <= 1.50
+                    and wall_clear >= 0.50
+                    and now >= self._showdown_until
+                    and rng.random() < 0.78
+                ):
+                    riposte_pool = [
+                        c for c in (
+                            "backhand_whip", "fencer_trifecta", "cross_x_slash",
+                            "pierce_lunge", "dragon_ascent", "shield_ram_riposte",
+                        )
+                        if c in pool
+                    ] or pool
+                    self._agent_combo_name = rng.choice(riposte_pool)
+                    self._agent_combo_idx = 0
+                    self._agent_dynamic_strike = ""
+                    self._agent_in_pursuit = True
+                    self._agent_pursuit_count += 1
+                    self._agent_state = "aim_lock"
+                    self._agent_state_since = now
+                    self._agent_aim_start = now
+                    step0 = SA_COMBOS[self._agent_combo_name][0]
+                    self._set_arms(step0[1], step0[2], 0.30, force=True)
+                    zh = COMBO_ZH.get(self._agent_combo_name, self._agent_combo_name)
+                    self.last_event = f"🛡️ {self.robot_id} 拆招卸力→借势防反【{zh}】！"
+                else:
+                    self._agent_pursuit_count = 0
+                    self._agent_state = "counter"
+                    self._agent_state_since = now
+                    self._agent_counter_pose = rng.choice(COUNTER_POSES)
+                    sh = (
+                        "SHIELD_FORTRESS"
+                        if self._agent_counter_pose in ("FINISHER_CLEAVE", "TEMPEST_HIGH")
+                        else "SHIELD_COUNTER_PUSH"
+                    )
+                    if arm_attack_safe and dist >= 1.12:
+                        self._set_arms(self._agent_counter_pose, sh, 0.34, force=True)
+                        self.last_event = f"🛡️ {self.robot_id} 拨盾卸剑→反刺（{self._agent_counter_pose}）！"
+                    else:
+                        self._set_arms("HIGH_READY", "BLOCK_HIGH", 0.36, force=True)
+
+        elif st == "pose_hold":
+            f_sw, f_sh, _ = FINISH_HOLD_POSES[(self._finish_hold_idx - 1) % len(FINISH_HOLD_POSES)]
+            self._set_arms(f_sw, f_sh, 0.34)
+            peer_atk = (
+                (not standalone)
+                and self.peer_combat_state in ("aim_lock", "combo")
+                and dist <= 1.54
+                and wall_clear >= 0.55
+            )
+            if peer_atk and elapsed >= 0.24 and self._agent_pursuit_count < 2:
+                self._agent_state = "parry_duet"
+                self._agent_state_since = now
+                p_sh, _ = SWORD_TO_PARRY_SHIELD.get(
+                    self.peer_sword_pose,
+                    (pref_guard if pref_guard != "GUARD" else "BLOCK_HIGH", 10.0),
+                )
+                self._agent_block_pose = p_sh
+                self._set_arms("HIGH_READY", p_sh, 0.28, force=True)
+                p_zh = COMBO_ZH.get(self.peer_combo_name, self.peer_combo_name)
+                self.last_event = f"🛡️ {self.robot_id} 收势变守·逐拍拆招【{p_zh}】！"
+            elif elapsed >= 0.42:
+                self._agent_state = "orbit"
+                self._agent_state_since = now
+                self._agent_footwork_until = now
+                if tempo == "压迫追分":
+                    lo, hi = (0.38, 0.70)
+                elif tempo == "稳守反击":
+                    lo, hi = (0.72, 1.20)
+                else:
+                    lo, hi = (0.48, 0.92)
+                self._agent_next_attack_at = now + rng.uniform(lo, hi)
 
         elif st == "block":
             self._set_arms("GUARD", self._agent_block_pose, 0.34)
@@ -2868,20 +3114,20 @@ class OnboardDuelEngine(Node):
                 self._agent_state_since = now
                 self._agent_counter_pose = rng.choice(COUNTER_POSES)
                 sh = (
-                    "SHIELD_PARRY_SWEEP"
-                    if self._agent_counter_pose in ("SWEEP_LEFT", "CROSS_SLASH_L", "LOW_SWEEP", "BACKHAND_SNAP")
-                    else ("SHIELD_FORTRESS" if self._agent_counter_pose in ("FINISHER_CLEAVE", "TEMPEST_HIGH") else "SHIELD_COUNTER_PUSH")
+                    "SHIELD_FORTRESS"
+                    if self._agent_counter_pose in ("FINISHER_CLEAVE", "TEMPEST_HIGH")
+                    else "SHIELD_COUNTER_PUSH"
                 )
-                if arm_attack_safe:
+                if arm_attack_safe and dist >= 1.12:
                     self._set_arms(self._agent_counter_pose, sh, 0.36, force=True)
                     self.last_event = f"🛡️ {self.robot_id} 架盾稳接→迅猛回刺（{self._agent_counter_pose}）！"
                 else:
-                    self._set_arms("GUARD", "BLOCK_HIGH", 0.42, force=True)
+                    self._set_arms("HIGH_READY", "BLOCK_HIGH", 0.42, force=True)
 
         elif st == "counter":
-            self._agent_striking = arm_attack_safe
-            if not arm_attack_safe:
-                self._set_arms("GUARD", "BLOCK_HIGH", 0.42)
+            self._agent_striking = bool(arm_attack_safe and dist >= 1.12)
+            if not self._agent_striking:
+                self._set_arms("HIGH_READY", "BLOCK_HIGH", 0.42)
             if elapsed >= 0.46:
                 self._match_blocks += 1
                 if standalone:
@@ -2893,9 +3139,11 @@ class OnboardDuelEngine(Node):
                 self._agent_in_pursuit = False
                 self._agent_pursuit_count = 0
                 self._agent_dynamic_strike = ""
-                self._agent_reset_dur = 0.45
-                self._agent_state = "reset"
+                f_sw, f_sh, _ = FINISH_HOLD_POSES[self._finish_hold_idx % len(FINISH_HOLD_POSES)]
+                self._finish_hold_idx += 1
+                self._agent_state = "pose_hold"
                 self._agent_state_since = now
+                self._set_arms(f_sw, f_sh, 0.34, force=True)
 
         elif st == "sidestep_escape":
             self._set_arms("GUARD", "SHIELD_WIDE", 0.44)
@@ -2907,7 +3155,7 @@ class OnboardDuelEngine(Node):
         else:  # reset
             if now >= self._recoil_until:
                 self._set_arms("HIGH_READY" if self.robot_id == B else "GUARD", pref_guard, 0.45)
-            if now >= self._recoil_until and (dist >= 1.22 or elapsed >= self._agent_reset_dur):
+            if now >= self._recoil_until and (dist >= 1.25 or elapsed >= self._agent_reset_dur):
                 self._agent_state = "orbit"
                 self._agent_state_since = now
                 self._agent_footwork_until = now
@@ -2927,39 +3175,61 @@ class OnboardDuelEngine(Node):
         self._sa_combo_name = self._agent_combo_name
         self._sa_dynamic_strike = self._agent_dynamic_strike
 
-        if st == "approach":
+        if st == "showdown":
+            raw_goal = (peer_pose_xy[0] - 1.34 * ux, peer_pose_xy[1] - 1.34 * uy)
+        elif st == "approach":
             raw_goal = (peer_pose_xy[0] - ENGAGE_DIST * ux, peer_pose_xy[1] - ENGAGE_DIST * uy)
         elif st == "aim_lock":
-            raw_goal = (peer_pose_xy[0] - 1.15 * ux, peer_pose_xy[1] - 1.15 * uy)
-        elif st == "combo" and combo_target_d is not None:
-            lat = 0.0 if self._agent_striking else combo_lat_off
+            s0_lat = SA_COMBOS.get(self._agent_combo_name, SA_COMBOS["pierce_lunge"])[0][4]
             raw_goal = (
-                peer_pose_xy[0] - combo_target_d * ux + lat * lx,
-                peer_pose_xy[1] - combo_target_d * uy + lat * ly,
+                peer_pose_xy[0] - 1.22 * ux + 0.85 * s0_lat * lx,
+                peer_pose_xy[1] - 1.22 * uy + 0.85 * s0_lat * ly,
+            )
+        elif st == "combo" and combo_target_d is not None:
+            lat = 0.65 * combo_lat_off if self._agent_striking else combo_lat_off
+            safe_d = max(1.15, combo_target_d)
+            raw_goal = (
+                peer_pose_xy[0] - safe_d * ux + lat * lx,
+                peer_pose_xy[1] - safe_d * uy + lat * ly,
+            )
+        elif st == "parry_duet":
+            td = max(1.18, min(1.25, dist))
+            _, p_yaw = SWORD_TO_PARRY_SHIELD.get(self.peer_sword_pose, ("BLOCK_HIGH", 10.0))
+            p_lat = 0.14 if p_yaw > 0.0 else -0.14
+            raw_goal = (
+                peer_pose_xy[0] - td * ux + p_lat * lx,
+                peer_pose_xy[1] - td * uy + p_lat * ly,
+            )
+        elif st == "pose_hold":
+            _, _, f_yaw = FINISH_HOLD_POSES[(self._finish_hold_idx - 1) % len(FINISH_HOLD_POSES)]
+            f_lat = 0.18 if f_yaw < 0.0 else -0.18
+            raw_goal = (
+                peer_pose_xy[0] - 1.32 * ux + f_lat * lx,
+                peer_pose_xy[1] - 1.32 * uy + f_lat * ly,
             )
         elif st == "block":
-            td = max(1.06, min(1.12, dist))
+            td = max(1.16, min(1.22, dist))
             raw_goal = (peer_pose_xy[0] - td * ux, peer_pose_xy[1] - td * uy)
         elif st == "counter":
-            raw_goal = (peer_pose_xy[0] - 1.06 * ux, peer_pose_xy[1] - 1.06 * uy)
+            raw_goal = (peer_pose_xy[0] - 1.16 * ux, peer_pose_xy[1] - 1.16 * uy)
         elif st == "sidestep_escape":
             raw_goal = (
-                0.55 * self.mid[0] + 0.45 * (peer_pose_xy[0] - 1.12 * ux) + self._agent_escape_side * 0.42 * lx,
-                0.55 * self.mid[1] + 0.45 * (peer_pose_xy[1] - 1.12 * uy) + self._agent_escape_side * 0.42 * ly,
+                0.55 * self.mid[0] + 0.45 * (peer_pose_xy[0] - 1.18 * ux) + self._agent_escape_side * 0.42 * lx,
+                0.55 * self.mid[1] + 0.45 * (peer_pose_xy[1] - 1.18 * uy) + self._agent_escape_side * 0.42 * ly,
             )
         elif st == "reset":
             if now < self._recoil_until:
                 if self._recoil_mode == "self_hook":
                     raw_goal = (my_pose[0], my_pose[1])
                 else:
-                    back_d = max(dist + 0.18, 1.24)
+                    back_d = max(dist + 0.22, 1.30)
                     raw_goal = (peer_pose_xy[0] - back_d * ux, peer_pose_xy[1] - back_d * uy)
             else:
                 to_mid_x, to_mid_y = self.mid[0] - my_pose[0], self.mid[1] - my_pose[1]
                 open_side = 1.0 if (to_mid_x * lx + to_mid_y * ly) >= 0.0 else -1.0
                 raw_goal = (
-                    peer_pose_xy[0] - 1.30 * ux + open_side * 0.36 * lx,
-                    peer_pose_xy[1] - 1.30 * uy + open_side * 0.36 * ly,
+                    peer_pose_xy[0] - 1.32 * ux + open_side * 0.36 * lx,
+                    peer_pose_xy[1] - 1.32 * uy + open_side * 0.36 * ly,
                 )
         else:  # orbit
             fw = self._agent_footwork
@@ -2969,24 +3239,24 @@ class OnboardDuelEngine(Node):
                 else:
                     self._set_arms("HIGH_READY" if self.robot_id == B else "GUARD", pref_guard, 0.50)
             if fw == "bait_pause":
-                if dist > 1.34:
-                    raw_goal = (peer_pose_xy[0] - 1.20 * ux, peer_pose_xy[1] - 1.20 * uy)
+                if dist > 1.38:
+                    raw_goal = (peer_pose_xy[0] - 1.24 * ux, peer_pose_xy[1] - 1.24 * uy)
                 else:
                     raw_goal = (my_pose[0], my_pose[1])
             elif fw == "angle_step" and self._agent_anchor_xy is not None:
                 raw_goal = self._agent_anchor_xy
             elif fw == "press_stalk":
-                sway = 0.22 * math.sin(now * 2.6)
-                raw_goal = (peer_pose_xy[0] - 1.14 * ux + sway * lx, peer_pose_xy[1] - 1.14 * uy + sway * ly)
+                sway = 0.24 * math.sin(now * 2.6)
+                raw_goal = (peer_pose_xy[0] - 1.22 * ux + sway * lx, peer_pose_xy[1] - 1.22 * uy + sway * ly)
             else:
                 raw_goal = (
-                    peer_pose_xy[0] - 1.18 * ux + self._agent_orbit_dir * 0.40 * lx,
-                    peer_pose_xy[1] - 1.18 * uy + self._agent_orbit_dir * 0.40 * ly,
+                    peer_pose_xy[0] - 1.25 * ux + self._agent_orbit_dir * 0.40 * lx,
+                    peer_pose_xy[1] - 1.25 * uy + self._agent_orbit_dir * 0.40 * ly,
                 )
 
         if now >= self._recoil_until and now < self._react_until:
             if self._react_mode == "flinch":
-                back_d = max(dist + 0.10, 1.16)
+                back_d = max(dist + 0.12, 1.24)
                 raw_goal = (peer_pose_xy[0] - back_d * ux, peer_pose_xy[1] - back_d * uy)
             elif self._react_mode == "jar":
                 raw_goal = (my_pose[0], my_pose[1])
@@ -2994,8 +3264,8 @@ class OnboardDuelEngine(Node):
         min_sep = SA_HARD_SEP_M + 0.03 if standalone else MIN_SAFE_SEP
         if dist < min_sep:
             raw_goal = (
-                peer_pose_xy[0] - (min_sep + 0.12) * ux,
-                peer_pose_xy[1] - (min_sep + 0.12) * uy,
+                peer_pose_xy[0] - (min_sep + 0.14) * ux,
+                peer_pose_xy[1] - (min_sep + 0.14) * uy,
             )
         if wall_clear < 0.68 and st in ("orbit", "reset"):
             to_mid_x, to_mid_y = self.mid[0] - my_pose[0], self.mid[1] - my_pose[1]
@@ -3006,12 +3276,28 @@ class OnboardDuelEngine(Node):
             )
 
         goal = _clamp_safe_point(self.arena, self.mid, raw_goal, self.wall_margin, max_radius=self.max_orbit_r)
-        aim_yaw = (
+        base_aim_yaw = (
             self._vision_aim_yaw(now, yaw_to_opp, dist)
             if st in ("aim_lock", "combo")
             else yaw_to_opp
         )
-        desired = _body_vel_to_goal(my_pose, goal, aim_yaw, self.args.speed, self.args.yaw_speed)
+        body_yaw_off_deg = 0.0
+        if st in ("aim_lock", "combo") and dist >= 1.12 and wall_clear >= 0.46:
+            body_yaw_off_deg = POSE_BODY_YAW_DEG.get(self._cur_sword_pose, 0.0)
+        elif st == "parry_duet" and dist >= 1.10:
+            _, body_yaw_off_deg = SWORD_TO_PARRY_SHIELD.get(self.peer_sword_pose, ("BLOCK_HIGH", 10.0))
+        elif st == "pose_hold":
+            _, _, body_yaw_off_deg = FINISH_HOLD_POSES[(self._finish_hold_idx - 1) % len(FINISH_HOLD_POSES)]
+        elif st == "showdown":
+            sd_el = max(0.0, now - self._showdown_started_at)
+            body_yaw_off_deg = 0.0 if sd_el < 0.62 else (-14.0 if self.robot_id == A else +14.0)
+        aim_yaw = _wrap_angle(base_aim_yaw + math.radians(body_yaw_off_deg))
+        eff_yaw_speed = (
+            min(1.55, self.args.yaw_speed * 1.35)
+            if st in ("aim_lock", "combo", "parry_duet", "pose_hold", "showdown")
+            else self.args.yaw_speed
+        )
+        desired = _body_vel_to_goal(my_pose, goal, aim_yaw, self.args.speed, eff_yaw_speed)
 
         if standalone and dist < SA_TOO_CLOSE_M:
             retreat_goal = _clamp_safe_point(
@@ -3089,10 +3375,12 @@ class OnboardDuelEngine(Node):
             b_imp = (now - self.peer_impact_at) < 0.40
             a_blk = a_imp and self.last_impact_kind == "shield_block"
             b_blk = b_imp and self.peer_impact_kind == "shield_block"
+            a_sw_imp = a_imp and self.last_impact_kind in ("sword_hit", "sword_recoil")
+            b_sw_imp = b_imp and self.peer_impact_kind in ("sword_hit", "sword_recoil")
             vis_hit = (self._vision_fresh(now) and self.vision_contact) or self.peer_vision_contact
-            sustained_close = dist <= 1.08 and min(err_a, err_b) <= 26.0
+            sustained_close = dist <= 1.23 and min(err_a, err_b) <= 32.0
 
-            if (a_stk or b_stk) and dist <= 1.18 and (now - self.last_clash_at >= 1.35):
+            if (now >= self._showdown_until) and (a_stk or b_stk) and dist <= 1.28 and (now - self.last_clash_at >= 1.35):
                 if a_imp or b_imp or vis_hit or sustained_close:
                     was_block = False
                     if a_stk and b_stk:
@@ -3109,13 +3397,24 @@ class OnboardDuelEngine(Node):
                     else:
                         atk = A if a_stk else B
                         dfn = B if atk == A else A
-                        dfn_in_blk = (self._agent_state == "block") if dfn == A else (self.peer_combat_state == "block")
+                        dfn_st = self._agent_state if dfn == A else self.peer_combat_state
+                        dfn_in_blk = dfn_st in ("block", "parry_duet")
                         dfn_shield_imp = a_blk if dfn == A else b_blk
+                        atk_sword_imp = a_sw_imp if atk == A else b_sw_imp
                         dfn_err = err_a if dfn == A else err_b
-                        if dfn_shield_imp or (dfn_in_blk and dfn_err <= 26.0):
-                            winner, was_block, desc = dfn, True, f"🛡️ {dfn} 盾挡成功"
+                        atk_open_adv = (
+                            (self._vision_fresh(now) and self.vision_open_side != "NONE")
+                            if atk == A
+                            else (self.peer_vision_open_side != "NONE")
+                        )
+                        if dfn_shield_imp:
+                            winner, was_block, desc = dfn, True, f"🛡️ {dfn} 盾牌实感接剑"
+                        elif dfn_st == "block" and dfn_err <= 28.0 and not atk_open_adv:
+                            winner, was_block, desc = dfn, True, f"🛡️ {dfn} 看剑格挡成功"
+                        elif dfn_st == "parry_duet" and dfn_err <= 26.0 and not atk_sword_imp and not atk_open_adv and (self.clash_count % 3 == 1):
+                            winner, was_block, desc = dfn, True, f"🛡️ {dfn} 逐拍拆招封挡"
                         else:
-                            winner, was_block, desc = atk, False, f"⚔️ {atk} 破防命中"
+                            winner, was_block, desc = atk, False, f"⚔️ {atk} 拧腰破防命中"
 
                     if vis_hit and "视觉确认" not in desc:
                         desc = f"{desc}(视觉确认)"
@@ -3131,6 +3430,19 @@ class OnboardDuelEngine(Node):
                         rew = 1.0 if winner == A else (0.15 if was_block else 0.30)
                         self.bandit.record_outcome(self._agent_combo_name, rew)
                     self._trigger_combat_reaction(now, winner=winner, was_block=was_block)
+                    if (
+                        self.clash_count > 0
+                        and self.clash_count % 8 == 0
+                        and self.clash_count < self.target_clashes
+                        and self._showdown_last_clash != self.clash_count
+                    ):
+                        self._showdown_last_clash = self.clash_count
+                        self._showdown_started_at = now
+                        self._showdown_until = now + 1.25
+                        self._ref_last_event = (
+                            f"⚡ 巅峰对决！第 {self.clash_count} 回合中场亮剑对峙（比分 A {self.scores[A]}:{self.scores[B]} B）！"
+                        )
+                        self.last_event = self._ref_last_event
 
         if self.clash_count >= self.target_clashes or now >= self.match_deadline:
             self._agent_striking = False
@@ -3585,6 +3897,7 @@ class OnboardDuelEngine(Node):
                 "cst": self._agent_state,
                 "stk": self._agent_striking,
                 "cn": self._agent_combo_name,
+                "cp": self._cur_sword_pose,
                 "v_hit": self.vision_contact and self._vision_fresh(now),
                 "v_open": self.vision_open_side,
                 "v_sh": self.vision_opp_shield_ok,
@@ -3608,6 +3921,7 @@ class OnboardDuelEngine(Node):
                     "rwin": self._ref_last_winner,
                     "rblk": self._ref_last_was_block,
                     "ev": self._ref_last_event or self.last_event,
+                    "sd": max(0.0, round(self._showdown_until - now, 2)),
                     "al": self.auto_loop_enabled,
                     "al_rem": al_rem,
                     "al_w": self._auto_loop_wait_reason,
@@ -3652,6 +3966,7 @@ class OnboardDuelEngine(Node):
                     "dist_m": dist,
                     "phase": self.phase,
                     "combat_state": self.combat_state,
+                    "showdown_active": now < self._showdown_until,
                     "local_ready": self.local_ready,
                     "peer_ready": opp_ok,
                     "countdown_s": max(0.0, round(self.countdown_end - now, 1)) if self.phase == "COUNTDOWN" else 0.0,
@@ -3725,6 +4040,7 @@ class OnboardDuelEngine(Node):
                 "dist_m": dist,
                 "phase": self.phase,
                 "combat_state": self.combat_state,
+                "showdown_active": now < self._showdown_until,
                 "local_ready": self.local_ready,
                 "peer_ready": self.peer_ready,
                 "countdown_s": max(0.0, round(self.countdown_end - now, 1)) if self.phase == "COUNTDOWN" else 0.0,

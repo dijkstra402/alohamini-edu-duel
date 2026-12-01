@@ -97,6 +97,9 @@ COMBAT_ZH = {
     "clash": "剑刃交锋",
     "retreat": "拉开身位",
     "counter": "防反斩击",
+    "parry_duet": "逐拍拆招",
+    "pose_hold": "亮剑收势",
+    "showdown": "巅峰对峙",
 }
 
 THREAT_ZH = {
@@ -581,6 +584,7 @@ class DuelPanelApp:
         self._prev_scores: tuple[int, int] | None = None
         self._prev_event: str = ""
         self._prev_combo: str = ""
+        self._prev_showdown: bool = False
         self._showcase_zh = {
             "infinity_flourish": "剑花破空",
             "dragon_ascent": "潜龙升天",
@@ -819,6 +823,7 @@ class DuelPanelApp:
             vcontact = bool(st.get("vision_contact", False))
             ev = str(st.get("last_event", "") or "")
             combo_now = str(st.get("combo_name", "") or "")
+            showdown_now = bool(st.get("showdown_active", False))
 
             rid = str(st.get("robot_id", self.robot_id))
             voice_host = bool(st.get("standalone")) or (rid == "sword_a")
@@ -865,10 +870,14 @@ class DuelPanelApp:
                 elif phase == "ESTOP" and self._prev_phase != "ESTOP":
                     self._trigger_flash(C_RED, "■  已触发紧急停止", 0.80, "estop")
                 elif phase == "FIGHTING":
-                    if self._prev_scores is not None and (sa, sb) != self._prev_scores and (sa + sb) > sum(self._prev_scores):
+                    if (showdown_now and not self._prev_showdown) or (ev != self._prev_event and "巅峰对决" in ev):
+                        self._trigger_flash("#facc15", f"⚡ 巅峰对决 · 蓄势待发！  A {sa} : {sb} B", 1.18, "salute")
+                    elif self._prev_scores is not None and (sa, sb) != self._prev_scores and (sa + sb) > sum(self._prev_scores):
                         self._trigger_flash(C_GREEN, f"★ 得分！当前 A {sa} : {sb} B", 0.70, "score")
                         if voice_host:
                             self.sfx.play_voice("v_hit" if "命中" in ev else "v_block", cooldown_s=5.5)
+                    elif ev != self._prev_event and "拆招" in ev:
+                        self._trigger_flash(C_BLUE, "🛡 见招拆招 · 借势防反！", 0.50, "block")
                     elif ev != self._prev_event and "变招" in ev:
                         self._trigger_flash(C_AMBER, "👁  视觉临场变招破防！", 0.55, "clash")
                     elif ev != self._prev_event and ("盾牌" in ev or "格挡" in ev or "换权" in ev):
@@ -897,6 +906,7 @@ class DuelPanelApp:
             self._prev_vcontact = vcontact
             self._prev_event = ev
             self._prev_combo = combo_now
+            self._prev_showdown = showdown_now
 
         self.status = st
         if st is not None and "arms_enabled" in st:
@@ -908,6 +918,8 @@ class DuelPanelApp:
         else:
             sig = (
                 phase,
+                str(st.get("combat_state", "")),
+                showdown_now,
                 sa,
                 sb,
                 int(st.get("clash_count", 0) or 0),
