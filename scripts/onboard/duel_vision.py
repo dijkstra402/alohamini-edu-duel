@@ -46,14 +46,272 @@ def _boxes_intersect(a: tuple[int, int, int, int], b: tuple[int, int, int, int],
     )
 
 
+def _nms_xyxy(boxes: list[list[float]], scores: list[float], iou_thr: float = 0.45) -> list[int]:
+    """Pure-numpy / Python greedy NMS over [x1, y1, x2, y2] boxes."""
+    if not boxes:
+        return []
+    order = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)
+    keep: list[int] = []
+    while order:
+        i = order.pop(0)
+        keep.append(i)
+        ax1, ay1, ax2, ay2 = boxes[i]
+        a_area = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
+        rem: list[int] = []
+        for j in order:
+            bx1, by1, bx2, by2 = boxes[j]
+            ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+            ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+            inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+            b_area = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
+            union = a_area + b_area - inter
+            if union <= 0.0 or (inter / union) <= iou_thr:
+                rem.append(j)
+        order = rem
+    return keep
+
+
+class NpuDetector:
+    """可插拔端侧 NPU / ONNX 推理后端（RhinoPi QCS8550 AidLite QNN 或 ONNX Runtime），失败时静默回退 color。"""
+
+    def __init__(self, model_path: str = "", backend: str = "auto", conf_thr: float = 0.35):
+        self.model_path = str(model_path or "").strip()
+        self.requested_backend = str(backend or "auto").lower()
+        self.conf_thr = float(conf_thr)
+        self.available = False
+        self.backend_name = "color"
+        self.input_size = 640
+        self._runner_kind = ""
+        self._aid_model = None
+        self._aid_interp = None
+        self._ort_sess = None
+        self._ort_input_name = ""
+        self._ort_nhwc = False
+
+        if self.requested_backend == "color" or not self.model_path:
+            return
+        if not os.path.isfile(self.model_path):
+            print(f"[duel_vision] npu model not found: {self.model_path}, falling back to color", flush=True)
+            return
+
+        if not self._try_init_aidlite():
+            self._try_init_onnx()
+
+    def _try_init_aidlite(self) -> bool:
+        ext = os.path.splitext(self.model_path)[1].lower()
+        if ext not in (".dlc", ".bin", ".qnn", ".ctx", ".so", ".tflite"):
+            return False
+        try:
+            import aidlite  # type: ignore
+        except Exception:
+            return False
+        try:
+            config = aidlite.Config.create_instance()
+            config.implement_type = aidlite.ImplementType.TYPE_LOCAL
+            if ext == ".tflite":
+                config.framework_type = aidlite.FrameworkType.TYPE_TFLITE
+                config.accelerate_type = aidlite.AccelerateType.TYPE_GPU
+            else:
+                config.framework_type = aidlite.FrameworkType.TYPE_QNN
+                config.accelerate_type = aidlite.AccelerateType.TYPE_DSP
+            model = aidlite.Model.create_instance(self.model_path)
+            if model is None:
+                return False
+            interp = aidlite.InterpreterBuilder.build_interpretper_from_model_and_config(model, config)
+            if interp is None or interp.init() != 0 or interp.load_model() != 0:
+                return False
+            in_shapes = interp.get_input_tensor_shape()
+            if in_shapes and len(in_shapes[0]) >= 3:
+                h_dim = int(in_shapes[0][1] if in_shapes[0][-1] in (1, 3) else in_shapes[0][2])
+                if 160 <= h_dim <= 1280:
+                    self.input_size = h_dim
+            self._aid_model = model
+            self._aid_interp = interp
+            self._runner_kind = "aidlite"
+            self.backend_name = "npu_qnn"
+            self.available = True
+            return True
+        except Exception as exc:
+            print(f"[duel_vision] aidlite init failed ({exc}), trying onnxruntime/color", flush=True)
+            return False
+
+    def _try_init_onnx(self) -> bool:
+        if not self.model_path.lower().endswith(".onnx"):
+            return False
+        try:
+            import onnxruntime as ort  # type: ignore
+        except Exception:
+            return False
+        try:
+            avail_eps = ort.get_available_providers()
+            providers: list[str] = []
+            for ep in ("QNNExecutionProvider", "CoreMLExecutionProvider", "CPUExecutionProvider"):
+                if ep in avail_eps:
+                    providers.append(ep)
+            if not providers:
+                providers = ["CPUExecutionProvider"]
+            sess = ort.InferenceSession(self.model_path, providers=providers)
+            inp = sess.get_inputs()[0]
+            shape = inp.shape
+            if len(shape) == 4:
+                if isinstance(shape[-1], int) and shape[-1] == 3:
+                    self._ort_nhwc = True
+                    if isinstance(shape[1], int) and 160 <= shape[1] <= 1280:
+                        self.input_size = int(shape[1])
+                else:
+                    self._ort_nhwc = False
+                    if isinstance(shape[2], int) and 160 <= shape[2] <= 1280:
+                        self.input_size = int(shape[2])
+            self._ort_sess = sess
+            self._ort_input_name = inp.name
+            self._runner_kind = "ort"
+            used_ep = sess.get_providers()[0] if sess.get_providers() else providers[0]
+            self.backend_name = "npu_qnn" if "QNN" in used_ep else "onnx_cpu"
+            self.available = True
+            return True
+        except Exception as exc:
+            print(f"[duel_vision] onnxruntime init failed ({exc}), falling back to color", flush=True)
+            return False
+
+    def _preprocess(self, frame_bgr: np.ndarray) -> tuple[np.ndarray, float, int, int]:
+        h, w = frame_bgr.shape[:2]
+        sz = self.input_size
+        scale = min(sz / max(1, w), sz / max(1, h))
+        nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
+        resized = cv2.resize(frame_bgr, (nw, nh), interpolation=cv2.INTER_LINEAR)
+        canvas = np.full((sz, sz, 3), 114, dtype=np.uint8)
+        px, py = (sz - nw) // 2, (sz - nh) // 2
+        canvas[py:py + nh, px:px + nw] = resized
+        rgb = cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+        return rgb, scale, px, py
+
+    def _decode_yolo(self, raw: np.ndarray, scale: float, px: int, py: int, orig_w: int, orig_h: int) -> list[dict]:
+        arr = np.squeeze(raw)
+        if arr.ndim != 2:
+            return []
+        if arr.shape[0] <= 128 and arr.shape[1] > 256:
+            arr = arr.T
+        if arr.shape[1] < 5:
+            return []
+        nc = arr.shape[1] - 4
+        # Auto-detect whether YOLOv5 objectness column is present (common for nc==1..80 with obj)
+        boxes_cxcywh = arr[:, :4]
+        cls_scores = arr[:, 4:]
+        if nc >= 6 and np.max(arr[:, 4]) <= 1.0 and np.median(arr[:, 4]) < 0.25:
+            # Heuristic: treat column 4 as objectness when clearly objectness-like in multi-class exports
+            cls_scores = arr[:, 5:] * arr[:, 4:5]
+        class_ids = np.argmax(cls_scores, axis=1)
+        confs = cls_scores[np.arange(len(arr)), class_ids]
+        mask = confs >= self.conf_thr
+        if not np.any(mask):
+            return []
+
+        boxes_sel = boxes_cxcywh[mask]
+        cids_sel = class_ids[mask]
+        confs_sel = confs[mask]
+        # Normalized 0..1 coordinates -> input_size scale
+        if float(np.max(boxes_sel[:, :4])) <= 2.0:
+            boxes_sel = boxes_sel * float(self.input_size)
+
+        xyxy: list[list[float]] = []
+        scores: list[float] = []
+        cids: list[int] = []
+        for (cx, cy, bw, bh), cid, cf in zip(boxes_sel, cids_sel, confs_sel):
+            x1 = _clamp((float(cx) - float(bw) * 0.5 - px) / max(scale, 1e-6), 0.0, float(orig_w - 1))
+            y1 = _clamp((float(cy) - float(bh) * 0.5 - py) / max(scale, 1e-6), 0.0, float(orig_h - 1))
+            x2 = _clamp((float(cx) + float(bw) * 0.5 - px) / max(scale, 1e-6), 0.0, float(orig_w))
+            y2 = _clamp((float(cy) + float(bh) * 0.5 - py) / max(scale, 1e-6), 0.0, float(orig_h))
+            if x2 - x1 >= 4 and y2 - y1 >= 4:
+                xyxy.append([x1, y1, x2, y2])
+                scores.append(float(cf))
+                cids.append(int(cid))
+
+        keep = _nms_xyxy(xyxy, scores, iou_thr=0.45)
+        dets: list[dict] = []
+        norm_area = float(max(1, orig_w * orig_h))
+        for idx in keep[:12]:
+            x1, y1, x2, y2 = xyxy[idx]
+            ix, iy = int(round(x1)), int(round(y1))
+            iw, ih = max(1, int(round(x2 - x1))), max(1, int(round(y2 - y1)))
+            cx_n = round(((ix + iw * 0.5) / orig_w) * 2.0 - 1.0, 3)
+            cy_n = round(((iy + ih * 0.5) / orig_h) * 2.0 - 1.0, 3)
+            dets.append({
+                "cls": cids[idx],
+                "conf": round(scores[idx], 3),
+                "nc": nc,
+                "cx": cx_n,
+                "cy": cy_n,
+                "area": round((iw * ih) / norm_area, 4),
+                "bbox": (ix, iy, iw, ih),
+            })
+        return dets
+
+    def infer(self, frame_bgr: np.ndarray) -> dict:
+        out = {"ok": False, "opp_sw": None, "shield": None, "opp_roi": None, "bystander_near": False}
+        if not self.available:
+            return out
+        orig_h, orig_w = frame_bgr.shape[:2]
+        rgb, scale, px, py = self._preprocess(frame_bgr)
+        raw_out = None
+        try:
+            if self._runner_kind == "ort" and self._ort_sess is not None:
+                inp_arr = np.expand_dims(rgb if self._ort_nhwc else np.transpose(rgb, (2, 0, 1)), axis=0)
+                raw_out = self._ort_sess.run(None, {self._ort_input_name: inp_arr})[0]
+            elif self._runner_kind == "aidlite" and self._aid_interp is not None:
+                inp_arr = np.expand_dims(rgb, axis=0).astype(np.float32)
+                self._aid_interp.set_input_tensor(0, inp_arr.tobytes())
+                if self._aid_interp.invoke() == 0:
+                    out_shapes = self._aid_interp.get_output_tensor_shape()
+                    buf = self._aid_interp.get_output_tensor(0)
+                    raw_out = np.frombuffer(buf, dtype=np.float32).reshape(out_shapes[0])
+        except Exception:
+            return out
+
+        if raw_out is None:
+            return out
+        dets = self._decode_yolo(np.asarray(raw_out), scale, px, py, orig_w, orig_h)
+        if not dets:
+            return out
+
+        out["ok"] = True
+        persons: list[dict] = []
+        for d in dets:
+            if d["nc"] <= 4:
+                # Custom AlohaMini model convention: cls 0=opp_sword, cls 1=shield
+                if d["cls"] == 0 and out["opp_sw"] is None:
+                    out["opp_sw"] = d
+                elif d["cls"] == 1 and out["shield"] is None:
+                    out["shield"] = d
+            elif d["cls"] == 0:
+                # Standard COCO model: cls 0=person
+                persons.append(d)
+
+        if persons:
+            persons.sort(key=lambda p: p["area"], reverse=True)
+            out["opp_roi"] = persons[0]
+            if len(persons) >= 2:
+                extra_big = [p for p in persons[1:] if p["area"] >= 0.035]
+                if extra_big:
+                    out["bystander_near"] = True
+        return out
+
+
 class VisionTracker:
     """纯图像帧对手剑/盾与挥剑运动追踪器（无硬件依赖，支持离线单元测试）。"""
 
-    def __init__(self, robot_id: str, width: int = DEFAULT_WIDTH, height: int = DEFAULT_HEIGHT):
+    def __init__(
+        self,
+        robot_id: str,
+        width: int = DEFAULT_WIDTH,
+        height: int = DEFAULT_HEIGHT,
+        npu_detector: NpuDetector | None = None,
+    ):
         self.robot_id = str(robot_id)
         self.width = int(width)
         self.height = int(height)
         self.is_sword_a = self.robot_id == "sword_a"
+        self._npu = npu_detector
+        self.backend_name = npu_detector.backend_name if (npu_detector is not None and npu_detector.available) else "color"
 
         self._prev_gray: np.ndarray | None = None
         self._prev_opp_cx: float | None = None
@@ -199,6 +457,33 @@ class VisionTracker:
         opp_sword = det_purple if self.is_sword_a else det_orange
         own_sword = det_orange if self.is_sword_a else det_purple
 
+        bystander_near = False
+        opp_roi = None
+        if self._npu is not None and self._npu.available:
+            npu_res = self._npu.infer(frame)
+            bystander_near = bool(npu_res.get("bystander_near", False))
+            opp_roi = npu_res.get("opp_roi")
+            npu_sw = npu_res.get("opp_sw")
+            if isinstance(npu_sw, dict) and npu_sw.get("bbox"):
+                if not opp_sword["ok"] or npu_sw.get("area", 0.0) > opp_sword.get("area", 0.0) * 1.15:
+                    opp_sword = {
+                        "ok": True,
+                        "cx": float(npu_sw["cx"]),
+                        "cy": float(npu_sw["cy"]),
+                        "area": float(npu_sw["area"]),
+                        "bbox": tuple(npu_sw["bbox"]),
+                    }
+            npu_sh = npu_res.get("shield")
+            if isinstance(npu_sh, dict) and npu_sh.get("bbox"):
+                if not det_shield["ok"] or npu_sh.get("area", 0.0) > det_shield.get("area", 0.0) * 1.15:
+                    det_shield = {
+                        "ok": True,
+                        "cx": float(npu_sh["cx"]),
+                        "cy": float(npu_sh["cy"]),
+                        "area": float(npu_sh["area"]),
+                        "bbox": tuple(npu_sh["bbox"]),
+                    }
+
         if opp_sword["ok"]:
             if self._prev_opp_cx is not None and self._prev_opp_cy is not None and t > self._prev_opp_at:
                 dt = _clamp(t - self._prev_opp_at, 0.02, 0.50)
@@ -280,6 +565,8 @@ class VisionTracker:
             "t": "vis",
             "rid": self.robot_id,
             "fps": self.fps,
+            "backend": self.backend_name,
+            "bystander_near": bystander_near,
             "opp_sw": {k: opp_sw_eff[k] for k in ("ok", "cx", "cy", "area")},
             "own_sw": {k: own_sword[k] for k in ("ok", "cx", "cy", "area")},
             "shield": {k: det_shield[k] for k in ("ok", "cx", "cy", "area")},
@@ -294,6 +581,10 @@ class VisionTracker:
         annotated = None
         if draw_debug:
             annotated = frame.copy()
+            if isinstance(opp_roi, dict) and opp_roi.get("bbox"):
+                x, y, w, h = opp_roi["bbox"]
+                cv2.rectangle(annotated, (x, y), (x + w, y + h), (220, 180, 0), 1)
+                cv2.putText(annotated, "OPP_ROI", (x, max(12, y - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (220, 180, 0), 1)
             if opp_sword["ok"] and opp_sword["bbox"]:
                 x, y, w, h = opp_sword["bbox"]
                 cv2.rectangle(annotated, (x, y), (x + w, y + h), (255, 0, 255), 2)
@@ -310,8 +601,10 @@ class VisionTracker:
                 x, y, w, h = det_motion["bbox"]
                 cv2.rectangle(annotated, (x, y), (x + w, y + h), (255, 255, 0), 2)
                 cv2.putText(annotated, "MOTION", (x, max(12, y - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 0), 1)
-            hud = f"thr={blade_threat}{'*' if threat_active else ''} open={open_side} hit={int(visual_contact)} {self.fps:.0f}fps"
-            cv2.putText(annotated, hud, (6, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1)
+            b_tag = self.backend_name.upper()
+            warn_tag = " CROWD!" if bystander_near else ""
+            hud = f"[{b_tag}] thr={blade_threat}{'*' if threat_active else ''} open={open_side} {self.fps:.0f}fps{warn_tag}"
+            cv2.putText(annotated, hud, (6, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (255, 255, 255), 1)
 
         return pkt, annotated
 
@@ -340,6 +633,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--panel-ppm", default="/tmp/duel_vision_panel.ppm")
     parser.add_argument("--panel-fps", type=float, default=5.0)
     parser.add_argument("--panel-size", default="200x150")
+    parser.add_argument("--backend", choices=("auto", "color", "npu"), default=os.environ.get("VISION_BACKEND", "auto"))
+    parser.add_argument("--npu-model", default=os.environ.get("VISION_NPU_MODEL", ""))
     args = parser.parse_args(argv)
 
     stop_flag = {"stop": False}
@@ -350,7 +645,9 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGINT, _on_sig)
     signal.signal(signal.SIGTERM, _on_sig)
 
-    tracker = VisionTracker(args.robot_id, width=args.width, height=args.height)
+    npu_det = NpuDetector(model_path=args.npu_model, backend=args.backend) if args.backend != "color" else None
+    tracker = VisionTracker(args.robot_id, width=args.width, height=args.height, npu_detector=npu_det)
+    print(f"[duel_vision] robot={args.robot_id} backend={tracker.backend_name} dev={args.device}", flush=True)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     target = (args.udp_host, int(args.udp_port))
     snap_path = Path(args.snapshot) if args.snapshot else None

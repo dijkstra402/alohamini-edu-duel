@@ -48,14 +48,18 @@ if [ "$ENABLE_VISION" = "1" ] && [ -f "$ONBOARD_DIR/duel_vision.py" ]; then
     HOST_PY="${HOST_PY:-$HOME/miniconda3/envs/alohamini_host/bin/python}"
     [ -x "$HOST_PY" ] || HOST_PY="/home/pi5/miniconda3/envs/alohamini_host/bin/python"
     [ -x "$HOST_PY" ] || HOST_PY="python3"
-    log "启动前置视觉副进程 ($VISION_DEV -> 127.0.0.1:${VISION_UDP_PORT})..."
+    VISION_BACKEND="${VISION_BACKEND:-auto}"
+    VISION_NPU_MODEL="${VISION_NPU_MODEL:-}"
+    VISION_EXTRA_ARGS=(--backend "$VISION_BACKEND")
+    [ -n "$VISION_NPU_MODEL" ] && VISION_EXTRA_ARGS+=(--npu-model "$VISION_NPU_MODEL")
+    log "启动前置视觉副进程 ($VISION_DEV -> 127.0.0.1:${VISION_UDP_PORT}, backend=${VISION_BACKEND})..."
     setsid nice -n 12 "$HOST_PY" "$ONBOARD_DIR/duel_vision.py" \
       --robot-id "$ROBOT_ID" \
       --device "$VISION_DEV" \
       --udp-port "$VISION_UDP_PORT" \
       --fps 12 --width 320 --height 240 \
       --panel-ppm /tmp/duel_vision_panel.ppm --panel-fps 3 --panel-size 200x150 \
-      --snapshot /tmp/duel_vision_debug.jpg </dev/null >/tmp/duel-vision.log 2>&1 &
+      --snapshot /tmp/duel_vision_debug.jpg "${VISION_EXTRA_ARGS[@]}" </dev/null >/tmp/duel-vision.log 2>&1 &
   else
     log "警告：前置相机 $VISION_DEV 未就绪，视觉降级跳过"
   fi
@@ -86,7 +90,15 @@ for arg in "$@"; do
   fi
 done
 
-# 3. 自愈本机 alohamini host（由 run_host_supervised.sh 守护：自动夹爪预检回位 + 偶发 USB 重置 1.5s 自动拉起）
+# 3. 自愈本机 alohamini host（若犀牛派 Android 无线 ADB 占用 5555 端口则自动释放；由 run_host_supervised.sh 守护）
+if ss -tln 2>/dev/null | grep -q ':5555 ' && ! pgrep -f '/alohamini host --robot_model' >/dev/null 2>&1 && command -v and >/dev/null 2>&1; then
+  log "检测到端口 5555 被 Android 无线 ADB 占用，自动释放..."
+  and "setprop service.adb.tcp.port -1; stop adbd; start adbd" >/dev/null 2>&1 || true
+  for _ in $(seq 1 8); do
+    ss -tln 2>/dev/null | grep -q ':5555 ' || break
+    sleep 0.5
+  done
+fi
 if [ "$FORCE_RESTART_HOST" = "1" ]; then
   log "强制重启本机 alohamini host 守护进程..."
   pkill -f 'run_host_supervised\.sh' 2>/dev/null || true
@@ -145,6 +157,9 @@ else
   elif [[ "$LOCAL_WLAN_IP" == 192.168.3.* ]]; then
     PEER_IP=$([ "$ROBOT_ID" = "sword_a" ] && echo "192.168.3.141" || echo "192.168.3.63")
     LINK_TIMEOUT="${LINK_TIMEOUT:-1.10}"
+  elif [ -n "$LOCAL_WLAN_IP" ]; then
+    PEER_IP=""
+    LINK_TIMEOUT="${LINK_TIMEOUT:-1.10}"
   else
     PEER_IP="${DEFAULT_PEER_IP}"
     LINK_TIMEOUT="${LINK_TIMEOUT:-0.45}"
@@ -152,7 +167,7 @@ else
   if [ "$MAP_FREE" = "1" ]; then
     START_BASE="false"
     EXTRA_DUEL_ARGS="${ONBOARD_MAP_ARGS}"
-    log "运行模式：免建图开放场地 Wi-Fi 双车联机 wlan0=$BIND_IP -> peer=$PEER_IP (duel_udp=${DUEL_UDP_PORT}, virtual_arena=${VIRTUAL_SIZE}m)"
+    log "运行模式：免建图开放场地 Wi-Fi 双车联机 wlan0=$BIND_IP -> peer=${PEER_IP:-auto-broadcast} (duel_udp=${DUEL_UDP_PORT}, virtual_arena=${VIRTUAL_SIZE}m)"
   else
     START_BASE="true"
     EXTRA_DUEL_ARGS="${ONBOARD_MAP_ARGS}"
@@ -199,7 +214,7 @@ ros2 service call /lifecycle_manager_collision_monitor/manage_nodes nav2_msgs/sr
 ros2 service call /lifecycle_manager_collision_monitor/manage_nodes nav2_msgs/srv/ManageLifecycleNodes '{command: 0}' >/dev/null 2>&1 || true
 exec python3 -u -m alohamini_duel.onboard_duel \
   --robot-id ${ROBOT_ID} \
-  --peer-ip ${PEER_IP} \
+  --peer-ip '${PEER_IP}' \
   --udp-port ${DUEL_UDP_PORT:-5595} \
   --vision-port ${VISION_UDP_PORT:-5596} \
   --http-port ${HTTP_PORT:-8765} \

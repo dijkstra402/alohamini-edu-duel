@@ -117,32 +117,77 @@ OPEN_ZH = {
 
 
 class SoundFX:
-    """纯标准库合成 WAV 音效生成器（多谐波金属剑刃撞击/盾牌闷响/开闭幕礼号，异步非阻塞播放）。"""
+    """纯标准库合成 WAV 音效生成器（多谐波金属剑刃撞击/盾牌闷响/开闭幕礼号，兼容 PipeWire 与 PulseAudio）。"""
 
     SAMPLE_RATE = 22050
 
     def __init__(self, out_dir: Path = SFX_DIR, voice_dir: Path = VOICE_DIR):
         self.out_dir = out_dir
         self.voice_dir = voice_dir
-        self.player = shutil.which("pw-play") or shutil.which("aplay") or shutil.which("afplay")
+        self._audio_env = self._build_audio_env()
+        self.player = self._pick_audio_player(self._audio_env)
         self.files: dict[str, Path] = {}
         self.voices: dict[str, Path] = {}
         self._last_at: dict[str, float] = {}
         self._voice_proc: subprocess.Popen | None = None
-        self._boost_system_volume()
+        self._boost_system_volume(self._audio_env)
         self._generate_all()
         self._scan_voices()
 
     @staticmethod
-    def _boost_system_volume():
-        """启动时校准宿主机 PipeWire/ALSA 扬声器输出音量到展厅舒适响度 (78%)。"""
+    def _build_audio_env() -> dict[str, str]:
         env = dict(os.environ)
         env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+        if not env.get("PULSE_SERVER"):
+            try:
+                etc_env = Path("/etc/environment")
+                if etc_env.is_file():
+                    for line in etc_env.read_text(encoding="utf-8", errors="ignore").splitlines():
+                        line = line.strip()
+                        if line.startswith("PULSE_SERVER="):
+                            val = line.split("=", 1)[1].strip().strip('"').strip("'")
+                            if val:
+                                env["PULSE_SERVER"] = val
+                            break
+            except Exception:
+                pass
+        return env
+
+    @staticmethod
+    def _pick_audio_player(env: dict[str, str]) -> str | None:
+        pw_sock = Path(env.get("XDG_RUNTIME_DIR", "")) / "pipewire-0"
+        if env.get("PULSE_SERVER") or not pw_sock.exists():
+            candidates = ("paplay", "pw-play", "aplay", "afplay")
+        else:
+            candidates = ("pw-play", "paplay", "aplay", "afplay")
+        for cmd in candidates:
+            path = shutil.which(cmd)
+            if path:
+                return path
+        return None
+
+    @staticmethod
+    def _boost_system_volume(env: dict[str, str] | None = None):
+        """启动时校准宿主机 PipeWire/PulseAudio/ALSA 扬声器输出音量到展厅舒适响度 (78%)。"""
+        if env is None:
+            env = SoundFX._build_audio_env()
+        pw_sock = Path(env.get("XDG_RUNTIME_DIR", "")) / "pipewire-0"
         wpctl = shutil.which("wpctl")
-        if wpctl:
+        if wpctl and pw_sock.exists():
             for args in (
                 [wpctl, "set-mute", "@DEFAULT_AUDIO_SINK@", "0"],
                 [wpctl, "set-volume", "@DEFAULT_AUDIO_SINK@", "0.78"],
+            ):
+                try:
+                    subprocess.run(args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1.5, check=False)
+                except Exception:
+                    pass
+            return
+        pactl = shutil.which("pactl")
+        if pactl:
+            for args in (
+                [pactl, "set-sink-mute", "@DEFAULT_SINK@", "0"],
+                [pactl, "set-sink-volume", "@DEFAULT_SINK@", "78%"],
             ):
                 try:
                     subprocess.run(args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1.5, check=False)
@@ -329,6 +374,7 @@ class SoundFX:
         try:
             proc = subprocess.Popen(
                 [self.player, str(self.files[name])],
+                env=self._audio_env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -349,6 +395,7 @@ class SoundFX:
         try:
             proc = subprocess.Popen(
                 [self.player, str(self.voices[name])],
+                env=self._audio_env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -518,6 +565,7 @@ class DuelPanelApp:
         self._pulse_phase = 0.0
         self._w = 1024
         self._h = 564
+        self._font_scale = 1.0
         self._font_banner = tkfont.Font(root=root, family=FONT_UI, size=12, weight="bold")
         self._font_sub = tkfont.Font(root=root, family=FONT_UI, size=10, weight="bold")
         self.sfx = SoundFX()
@@ -897,20 +945,24 @@ class DuelPanelApp:
     def _register_btn(self, bid: str, x1: float, y1: float, x2: float, y2: float):
         self._hitboxes.append((bid, x1, y1, x2, y2))
 
+    def _fs(self, pt: int) -> int:
+        return max(8, int(round(pt * self._font_scale)))
+
     def _draw_pill(self, x1, y1, x2, y2, text, bg, border, fg, font_size=11, bold=True, dot_color=None):
         r = (y2 - y1) / 2.0
         self._rr(x1, y1, x2, y2, r=r, fill=bg, outline=border, width=1.2)
         cx = (x1 + x2) / 2.0
         cy = (y1 + y2) / 2.0
         weight = "bold" if bold else "normal"
+        f_sz = self._fs(font_size)
         if dot_color:
             dx = x1 + 14
             self.canvas.create_oval(dx - 4, cy - 4, dx + 4, cy + 4, fill=dot_color, outline="")
             self.canvas.create_text(
-                dx + 10, cy, text=text, fill=fg, anchor="w", font=(FONT_UI, font_size, weight)
+                dx + 10, cy, text=text, fill=fg, anchor="w", font=(FONT_UI, f_sz, weight)
             )
         else:
-            self.canvas.create_text(cx, cy, text=text, fill=fg, font=(FONT_UI, font_size, weight))
+            self.canvas.create_text(cx, cy, text=text, fill=fg, font=(FONT_UI, f_sz, weight))
 
     def _draw_progress_bar(self, x1, y1, x2, y2, ratio: float, fill_color: str, track="#17233a"):
         r = (y2 - y1) / 2.0
@@ -924,9 +976,10 @@ class DuelPanelApp:
 
     def _draw_led_tag(self, x: float, y: float, label: str, ok: bool, warn: bool = False):
         c = C_GREEN if ok else (C_AMBER if warn else C_RED)
-        self.canvas.create_oval(x, y - 4, x + 8, y + 4, fill=c, outline="")
+        r = 4.0 * min(1.3, self._font_scale)
+        self.canvas.create_oval(x, y - r, x + r * 2, y + r, fill=c, outline="")
         self.canvas.create_text(
-            x + 13, y, text=label, fill=C_TEXT if ok else C_TEXT_SUB, anchor="w", font=(FONT_UI, 10)
+            x + r * 2 + 5, y, text=label, fill=C_TEXT if ok else C_TEXT_SUB, anchor="w", font=(FONT_UI, self._fs(10))
         )
 
     # ---------------- 主绘制逻辑 ----------------
@@ -937,6 +990,10 @@ class DuelPanelApp:
 
         W = max(960, self._w)
         H = max(520, self._h)
+        self._font_scale = max(1.0, min(1.55, min(W / 1024.0, H / 564.0)))
+        s_box = min(1.38, self._font_scale)
+        self._font_banner.configure(size=self._fs(12))
+        self._font_sub.configure(size=self._fs(10))
         st = self.status
         pulse = 0.5 + 0.5 * math.sin(self._pulse_phase)
 
@@ -948,38 +1005,40 @@ class DuelPanelApp:
         # 顶部阵列装饰微光条
         cv.create_rectangle(0, 0, W, 3, fill=self.self_color, outline="")
 
-        pad = 14
+        pad = int(round(14 * s_box))
         # ==========================================================
-        # BAND 1: 顶部状态栏 (y: 12 .. 66, h=54)
+        # BAND 1: 顶部状态栏 (1024x564 基准 h=54，大屏按 s_box 自适应)
         # ==========================================================
-        top_y1, top_y2 = 12, 66
+        top_y1 = 12
+        top_y2 = top_y1 + int(round(54 * s_box))
         self._rr(pad, top_y1, W - pad, top_y2, r=14, fill=C_CARD, outline=C_BORDER, width=1.2)
 
         # 阵营徽章
-        badge_x1, badge_x2 = pad + 10, pad + 186
+        badge_x1, badge_x2 = pad + 10, pad + int(round(186 * s_box))
         self._rr(badge_x1, top_y1 + 9, badge_x2, top_y2 - 9, r=10, fill=self.self_bg, outline=self.self_color, width=1.5)
         cv.create_text(
             (badge_x1 + badge_x2) / 2,
             (top_y1 + top_y2) / 2,
             text=f"⚔  {self.role_name}",
             fill=self.self_color,
-            font=(FONT_UI, 13, "bold"),
+            font=(FONT_UI, self._fs(13), "bold"),
         )
 
         # 主标题 + 运行模式副标
         standalone = bool(st and st.get("standalone"))
         map_free = bool(st and st.get("map_free"))
+        top_h = top_y2 - top_y1
         cv.create_text(
-            badge_x2 + 16,
-            top_y1 + 20,
+            badge_x2 + int(round(16 * s_box)),
+            top_y1 + int(round(top_h * 0.37)),
             text="ALOHAMINI 端侧击剑博弈",
             fill=C_TEXT,
             anchor="w",
-            font=(FONT_UI, 15, "bold"),
+            font=(FONT_UI, self._fs(15), "bold"),
         )
         cv.create_text(
-            badge_x2 + 16,
-            top_y1 + 41,
+            badge_x2 + int(round(16 * s_box)),
+            top_y1 + int(round(top_h * 0.76)),
             text=(
                 "PURE-LIDAR DUEL · 雷达自主博弈（一键同步起停 · 6层安全盾）"
                 if standalone
@@ -991,12 +1050,12 @@ class DuelPanelApp:
             ),
             fill=C_TEXT_DIM,
             anchor="w",
-            font=(FONT_MONO, 9, "bold"),
+            font=(FONT_MONO, self._fs(9), "bold"),
         )
 
         # 右侧：全屏按钮 + 车距胶囊 + 状态胶囊
         fs_x2 = W - pad - 10
-        fs_x1 = fs_x2 - 68
+        fs_x1 = fs_x2 - int(round(72 * s_box))
         fs_pressed = self._pressed_id == "fullscreen"
         self._draw_pill(
             fs_x1, top_y1 + 11, fs_x2, top_y2 - 11,
@@ -1010,7 +1069,7 @@ class DuelPanelApp:
 
         # 状态胶囊（无网模式显示雷达锁定状态，联机模式显示 Wi-Fi 直连）
         wifi_x2 = fs_x1 - 10
-        wifi_x1 = wifi_x2 - 204
+        wifi_x1 = wifi_x2 - int(round(206 * s_box))
         if st is None:
             w_txt = "引擎离线 · 待拉起服务"
             w_dot, w_fg, w_bg, w_bd = C_RED, "#fca5a5", "#311018", "#7f1d1d"
@@ -1043,7 +1102,7 @@ class DuelPanelApp:
         # 车距胶囊
         dist_m = st.get("dist_m") if st else None
         dist_x2 = wifi_x1 - 10
-        dist_x1 = dist_x2 - 112
+        dist_x1 = dist_x2 - int(round(116 * s_box))
         d_txt = f"车距 {dist_m:.2f}m" if isinstance(dist_m, (int, float)) else "车距 --"
         d_fg = C_TEAM_A if isinstance(dist_m, (int, float)) else C_TEXT_DIM
         self._draw_pill(
@@ -1052,9 +1111,10 @@ class DuelPanelApp:
         )
 
         # ==========================================================
-        # BAND 2: 中部三栏遥测与电竞比分板 (y: 78 .. 258, h=180)
+        # BAND 2: 中部三栏遥测与电竞比分板 (1024x564 基准 h=180)
         # ==========================================================
-        mid_y1, mid_y2 = 78, 258
+        mid_y1 = top_y2 + 12
+        mid_y2 = mid_y1 + int(round(180 * s_box))
         gap = 12
         usable_w = W - pad * 2 - gap * 2
         side_w = int(usable_w * 0.305)
@@ -1112,7 +1172,7 @@ class DuelPanelApp:
         # ==========================================================
         # BAND 3: 三栏主控区（开始博弈 | 实时前置视觉 HUD | 急停）
         # ==========================================================
-        dock_h = 56
+        dock_h = int(round(56 * s_box))
         btn_y1 = mid_y2 + 12
         btn_y2 = H - dock_h - 20
         avail_w = W - pad * 2 - 24
@@ -1127,29 +1187,29 @@ class DuelPanelApp:
         self._draw_estop_button(e_x1, btn_y1, e_x2, btn_y2, st, pulse)
 
         # ==========================================================
-        # BAND 4: 底部功能控制坞 (y: H - 68 .. H - 12, h=56)
+        # BAND 4: 底部功能控制坞
         # ==========================================================
         dy1, dy2 = H - dock_h - 10, H - 10
         self._rr(pad, dy1, W - pad, dy2, r=14, fill=C_CARD, outline=C_BORDER, width=1.2)
 
         # 按钮 1：自动重定位 / 锁定对手
-        b1_x1, b1_x2 = pad + 10, pad + 138
+        b1_x1, b1_x2 = pad + 10, pad + int(round(138 * s_box))
         reloc_lbl = "◎ 锁定对手" if map_free else "◎ 自动重定位"
         self._draw_dock_btn("reloc", b1_x1, dy1 + 9, b1_x2, dy2 - 9, reloc_lbl, "#0369a1", "#38bdf8")
 
         # 按钮 2：拉起/自愈服务
-        b2_x1, b2_x2 = b1_x2 + 8, b1_x2 + 160
+        b2_x1, b2_x2 = b1_x2 + 8, b1_x2 + int(round(160 * s_box))
         boot_txt = "↻ 启动中..." if self.busy_stack else "↻ 拉起/自愈服务"
         self._draw_dock_btn("boot", b2_x1, dy1 + 9, b2_x2, dy2 - 9, boot_txt, "#26354d", "#64748b")
 
         # 开关 3：iOS 风格滑动开关（双臂挥剑）
         sw_x1 = b2_x2 + 10
-        sw_x2 = sw_x1 + 144
+        sw_x2 = sw_x1 + int(round(146 * s_box))
         self._draw_arms_switch(sw_x1, dy1 + 9, sw_x2, dy2 - 9)
 
         # 按钮 4：展厅无人值守自动循环开关
         lp_x1 = sw_x2 + 10
-        lp_x2 = lp_x1 + 136
+        lp_x2 = lp_x1 + int(round(140 * s_box))
         self._draw_auto_loop_btn(lp_x1, dy1 + 9, lp_x2, dy2 - 9)
 
         # 右侧：实时事件跑马灯胶囊
@@ -1166,11 +1226,11 @@ class DuelPanelApp:
             ev_text = st["last_event"]
         else:
             ev_text = self.local_event
-        max_chars = max(20, int((ev_x2 - ev_x1 - 36) / 12.5))
+        max_chars = max(20, int((ev_x2 - ev_x1 - 36) / (12.5 * self._font_scale)))
         if len(ev_text) > max_chars:
             ev_text = ev_text[: max_chars - 1] + "…"
         cv.create_text(
-            ev_x1 + 26, ev_cy, text=ev_text, fill="#cbd5e1", anchor="w", font=(FONT_UI, 11)
+            ev_x1 + 26, ev_cy, text=ev_text, fill="#cbd5e1", anchor="w", font=(FONT_UI, self._fs(11))
         )
 
         # 全屏声光交互高亮外框与浮标
@@ -1192,52 +1252,56 @@ class DuelPanelApp:
         fit_label: str = "雷达定位拟合",
     ):
         cv = self.canvas
+        ry = (y2 - y1) / 180.0
+        s_box = min(1.38, self._font_scale)
         bd = accent if ready else C_BORDER
         self._rr(x1, y1, x2, y2, r=16, fill=C_CARD, outline=bd, width=1.6 if ready else 1.2)
         # 顶部精致色条
         self._rr(x1 + 16, y1 + 1, x2 - 16, y1 + 5, r=2, fill=accent, outline="")
 
         # 标题 + 状态徽章
-        cv.create_text(x1 + 16, y1 + 26, text=title, fill=accent, anchor="w", font=(FONT_UI, 14, "bold"))
+        cv.create_text(x1 + 16, y1 + 26 * ry, text=title, fill=accent, anchor="w", font=(FONT_UI, self._fs(14), "bold"))
         if ready:
             b_txt, b_bg, b_bd, b_fg = ("★ 已点开始" if is_peer else "✓ 已就绪"), "#052e16", C_GREEN, "#86efac"
         elif is_offline:
             b_txt, b_bg, b_bd, b_fg = "未连接", "#2b1016", C_RED, "#fca5a5"
         else:
             b_txt, b_bg, b_bd, b_fg = "在线待机", accent_bg, accent, accent
-        self._draw_pill(x2 - 102, y1 + 14, x2 - 12, y1 + 38, b_txt, b_bg, b_bd, b_fg, font_size=10)
+        self._draw_pill(x2 - int(round(102 * s_box)), y1 + 14 * ry, x2 - 12, y1 + 38 * ry, b_txt, b_bg, b_bd, b_fg, font_size=10)
 
         # 定位拟合度 / 锁敌行
-        cv.create_text(x1 + 16, y1 + 60, text=fit_label, fill=C_TEXT_SUB, anchor="w", font=(FONT_UI, 10))
+        cv.create_text(x1 + 16, y1 + 60 * ry, text=fit_label, fill=C_TEXT_SUB, anchor="w", font=(FONT_UI, self._fs(10)))
         fit_color = C_GREEN if fit_pct >= 85.0 else (C_AMBER if fit_pct >= 65.0 else C_RED)
         fit_str = f"{fit_pct:.0f}%" if not is_offline else "--"
         cv.create_text(
-            x2 - 16, y1 + 60, text=fit_str, fill=fit_color if not is_offline else C_TEXT_DIM,
-            anchor="e", font=(FONT_MONO, 15, "bold"),
+            x2 - 16, y1 + 60 * ry, text=fit_str, fill=fit_color if not is_offline else C_TEXT_DIM,
+            anchor="e", font=(FONT_MONO, self._fs(15), "bold"),
         )
-        self._draw_progress_bar(x1 + 16, y1 + 74, x2 - 16, y1 + 83, (fit_pct / 100.0) if not is_offline else 0.0, fit_color)
+        self._draw_progress_bar(x1 + 16, y1 + 74 * ry, x2 - 16, y1 + 83 * ry, (fit_pct / 100.0) if not is_offline else 0.0, fit_color)
 
         # 电池电压行
-        cv.create_text(x1 + 16, y1 + 106, text="电池电压", fill=C_TEXT_SUB, anchor="w", font=(FONT_UI, 10))
+        cv.create_text(x1 + 16, y1 + 106 * ry, text="电池电压", fill=C_TEXT_SUB, anchor="w", font=(FONT_UI, self._fs(10)))
         low_batt = (not is_offline) and 0.5 < volt < 11.2
         v_color = C_RED if low_batt else (C_GREEN if volt >= 11.5 else C_AMBER)
         v_str = f"{volt:.1f} V" + (" 低电" if low_batt else "") if (not is_offline and volt > 0.5) else "-- V"
         cv.create_text(
-            x2 - 16, y1 + 106, text=v_str, fill=v_color if (not is_offline and volt > 0.5) else C_TEXT_DIM,
-            anchor="e", font=(FONT_MONO, 14, "bold"),
+            x2 - 16, y1 + 106 * ry, text=v_str, fill=v_color if (not is_offline and volt > 0.5) else C_TEXT_DIM,
+            anchor="e", font=(FONT_MONO, self._fs(14), "bold"),
         )
         # 3S 锂电映射区间：10.5V (0%) -> 12.6V (100%)
         v_ratio = (volt - 10.5) / (12.6 - 10.5) if (not is_offline and volt > 0.5) else 0.0
-        self._draw_progress_bar(x1 + 16, y1 + 120, x2 - 16, y1 + 129, v_ratio, v_color)
+        self._draw_progress_bar(x1 + 16, y1 + 120 * ry, x2 - 16, y1 + 129 * ry, v_ratio, v_color)
 
         # 底部 3 颗系统 LED 指示灯
-        cv.create_line(x1 + 16, y1 + 144, x2 - 16, y1 + 144, fill="#182640", width=1)
+        cv.create_line(x1 + 16, y1 + 144 * ry, x2 - 16, y1 + 144 * ry, fill="#182640", width=1)
         step = (x2 - x1 - 32) / 3.0
         for idx, (lbl, ok) in enumerate(leds):
-            self._draw_led_tag(x1 + 18 + idx * step, y1 + 161, lbl, ok)
+            self._draw_led_tag(x1 + 18 + idx * step, y1 + 161 * ry, lbl, ok)
 
     def _draw_lidar_target_card(self, x1, y1, x2, y2, st: dict | None):
         cv = self.canvas
+        ry = (y2 - y1) / 180.0
+        s_box = min(1.38, self._font_scale)
         opp_ok = bool(st and st.get("opp_detected"))
         hits = int(st.get("opp_hits", 0)) if st else 0
         vc = float(st.get("opp_v_close", 0.0)) if st else 0.0
@@ -1248,37 +1312,40 @@ class DuelPanelApp:
         self._rr(x1, y1, x2, y2, r=16, fill=C_CARD, outline=bd, width=1.6 if opp_ok else 1.2)
         self._rr(x1 + 16, y1 + 1, x2 - 16, y1 + 5, r=2, fill=self.peer_color, outline="")
 
-        cv.create_text(x1 + 16, y1 + 26, text="雷达目标追踪", fill=self.peer_color, anchor="w", font=(FONT_UI, 14, "bold"))
+        cv.create_text(x1 + 16, y1 + 26 * ry, text="雷达目标追踪", fill=self.peer_color, anchor="w", font=(FONT_UI, self._fs(14), "bold"))
         if in_danger:
             b_txt, b_bg, b_bd, b_fg = "⚡ 逼近来袭", "#431407", C_ORANGE, "#fdba74"
         elif opp_ok:
             b_txt, b_bg, b_bd, b_fg = "◎ 已锁定", "#052e16", C_GREEN, "#86efac"
         else:
             b_txt, b_bg, b_bd, b_fg = "搜寻中", "#2d1d06", C_AMBER, "#fcd34d"
-        self._draw_pill(x2 - 98, y1 + 14, x2 - 12, y1 + 38, b_txt, b_bg, b_bd, b_fg, font_size=10)
+        self._draw_pill(x2 - int(round(98 * s_box)), y1 + 14 * ry, x2 - 12, y1 + 38 * ry, b_txt, b_bg, b_bd, b_fg, font_size=10)
 
         # 激光回波点云强度
-        cv.create_text(x1 + 16, y1 + 60, text="目标激光回波", fill=C_TEXT_SUB, anchor="w", font=(FONT_UI, 10))
+        cv.create_text(x1 + 16, y1 + 60 * ry, text="目标激光回波", fill=C_TEXT_SUB, anchor="w", font=(FONT_UI, self._fs(10)))
         h_col = C_GREEN if hits >= 10 else (C_AMBER if hits >= 4 else C_TEXT_DIM)
-        cv.create_text(x2 - 16, y1 + 60, text=f"{hits} 点" if opp_ok else "--", fill=h_col, anchor="e", font=(FONT_MONO, 14, "bold"))
-        self._draw_progress_bar(x1 + 16, y1 + 74, x2 - 16, y1 + 83, min(1.0, hits / 25.0) if opp_ok else 0.0, h_col)
+        cv.create_text(x2 - 16, y1 + 60 * ry, text=f"{hits} 点" if opp_ok else "--", fill=h_col, anchor="e", font=(FONT_MONO, self._fs(14), "bold"))
+        self._draw_progress_bar(x1 + 16, y1 + 74 * ry, x2 - 16, y1 + 83 * ry, min(1.0, hits / 25.0) if opp_ok else 0.0, h_col)
 
         # 相对逼近速度
-        cv.create_text(x1 + 16, y1 + 106, text="对手逼近速度", fill=C_TEXT_SUB, anchor="w", font=(FONT_UI, 10))
+        cv.create_text(x1 + 16, y1 + 106 * ry, text="对手逼近速度", fill=C_TEXT_SUB, anchor="w", font=(FONT_UI, self._fs(10)))
         v_col = C_ORANGE if vc > 0.09 else (C_CYAN if opp_ok else C_TEXT_DIM)
         v_txt = f"{vc:+.2f} m/s" if opp_ok else "--"
-        cv.create_text(x2 - 16, y1 + 106, text=v_txt, fill=v_col, anchor="e", font=(FONT_MONO, 13, "bold"))
-        self._draw_progress_bar(x1 + 16, y1 + 120, x2 - 16, y1 + 129, min(1.0, max(0.0, (vc + 0.25) / 0.50)) if opp_ok else 0.0, v_col)
+        cv.create_text(x2 - 16, y1 + 106 * ry, text=v_txt, fill=v_col, anchor="e", font=(FONT_MONO, self._fs(13), "bold"))
+        self._draw_progress_bar(x1 + 16, y1 + 120 * ry, x2 - 16, y1 + 129 * ry, min(1.0, max(0.0, (vc + 0.25) / 0.50)) if opp_ok else 0.0, v_col)
 
         # 底部 3 颗无网安全保护 LED
-        cv.create_line(x1 + 16, y1 + 144, x2 - 16, y1 + 144, fill="#182640", width=1)
+        cv.create_line(x1 + 16, y1 + 144 * ry, x2 - 16, y1 + 144 * ry, fill="#182640", width=1)
         leds = [("锁敌", opp_ok), ("硬防撞", True), ("围栏", bool(st and st.get("duel_base_online")))]
         step = (x2 - x1 - 32) / 3.0
         for idx, (lbl, ok) in enumerate(leds):
-            self._draw_led_tag(x1 + 18 + idx * step, y1 + 161, lbl, ok)
+            self._draw_led_tag(x1 + 18 + idx * step, y1 + 161 * ry, lbl, ok)
 
     def _draw_scoreboard_card(self, x1, y1, x2, y2, st: dict | None, pulse: float):
         cv = self.canvas
+        ry = (y2 - y1) / 180.0
+        rx = min(1.55, (x2 - x1) / 360.0)
+        s_box = min(1.38, self._font_scale)
         phase = st.get("phase", "OFFLINE") if st else "OFFLINE"
         p_zh, p_col, p_bg = PHASE_META.get(phase, (phase, C_TEXT_SUB, "#1e293b"))
         if phase == "COUNTDOWN" and st:
@@ -1294,9 +1361,9 @@ class DuelPanelApp:
         c_state = COMBAT_ZH.get(str(st.get("combat_state", "idle")).lower(), st.get("combat_state", "")) if st else ""
         banner_txt = f"{p_zh} · {c_state}" if (phase == "FIGHTING" and c_state) else p_zh
         b_meas = self._font_banner.measure(banner_txt)
-        bw = min(x2 - x1 - 24, max(156, b_meas + 44))
+        bw = min(x2 - x1 - 24, max(156 * s_box, b_meas + 44))
         dot_c = p_col if (pulse > 0.35 or phase == "IDLE") else "#1e293b"
-        self._draw_pill(cx - bw / 2, y1 + 12, cx + bw / 2, y1 + 40, banner_txt, p_bg, p_col, p_col, font_size=12, dot_color=dot_c)
+        self._draw_pill(cx - bw / 2, y1 + 12 * ry, cx + bw / 2, y1 + 40 * ry, banner_txt, p_bg, p_col, p_col, font_size=12, dot_color=dot_c)
 
         # 超大电竞比分数字（无网独立模式显示 进攻 : 盾挡 统计；联机模式显示 A : B 比分）
         standalone = bool(st and st.get("standalone"))
@@ -1309,34 +1376,34 @@ class DuelPanelApp:
             sa = int(sc.get("sword_a", 0))
             sb = int(sc.get("shield_b", 0))
             l_name, l_sub, r_name, r_sub = "A 车", "BLUE", "B 车", "VIOLET"
-        sy = y1 + 80
+        sy = y1 + 80 * ry
 
         # 左侧标签与数字
-        cv.create_text(cx - 108, sy - 6, text=l_name, fill=C_TEAM_A, font=(FONT_UI, 13, "bold"))
-        cv.create_text(cx - 108, sy + 13, text=l_sub, fill="#38bdf8", font=(FONT_MONO, 8, "bold"))
-        cv.create_text(cx - 46, sy + 2, text=str(sa), fill=C_TEXT, font=(FONT_MONO, 36, "bold"))
-        cv.create_rectangle(cx - 64, sy + 25, cx - 28, sy + 28, fill=C_TEAM_A, outline="")
+        cv.create_text(cx - 108 * rx, sy - 6 * ry, text=l_name, fill=C_TEAM_A, font=(FONT_UI, self._fs(13), "bold"))
+        cv.create_text(cx - 108 * rx, sy + 13 * ry, text=l_sub, fill="#38bdf8", font=(FONT_MONO, self._fs(8), "bold"))
+        cv.create_text(cx - 46 * rx, sy + 2 * ry, text=str(sa), fill=C_TEXT, font=(FONT_MONO, self._fs(36), "bold"))
+        cv.create_rectangle(cx - 64 * rx, sy + 25 * ry, cx - 28 * rx, sy + 28 * ry, fill=C_TEAM_A, outline="")
 
         # 中央冒号
-        cv.create_text(cx, sy - 1, text=":", fill=C_TEXT_DIM, font=(FONT_MONO, 28, "bold"))
+        cv.create_text(cx, sy - 1, text=":", fill=C_TEXT_DIM, font=(FONT_MONO, self._fs(28), "bold"))
 
         # 右侧数字与标签
-        cv.create_text(cx + 46, sy + 2, text=str(sb), fill=C_TEXT, font=(FONT_MONO, 36, "bold"))
-        cv.create_rectangle(cx + 28, sy + 25, cx + 64, sy + 28, fill=C_TEAM_B, outline="")
-        cv.create_text(cx + 108, sy - 6, text=r_name, fill=C_TEAM_B, font=(FONT_UI, 13, "bold"))
-        cv.create_text(cx + 108, sy + 13, text=r_sub, fill="#c084fc", font=(FONT_MONO, 8, "bold"))
+        cv.create_text(cx + 46 * rx, sy + 2 * ry, text=str(sb), fill=C_TEXT, font=(FONT_MONO, self._fs(36), "bold"))
+        cv.create_rectangle(cx + 28 * rx, sy + 25 * ry, cx + 64 * rx, sy + 28 * ry, fill=C_TEAM_B, outline="")
+        cv.create_text(cx + 108 * rx, sy - 6 * ry, text=r_name, fill=C_TEAM_B, font=(FONT_UI, self._fs(13), "bold"))
+        cv.create_text(cx + 108 * rx, sy + 13 * ry, text=r_sub, fill="#c084fc", font=(FONT_MONO, self._fs(8), "bold"))
 
         # 回合分段进度胶囊（第 X / 8 回合）
         clashes = int(st.get("clash_count", 0)) if st else 0
         target = max(1, int(st.get("target_clashes", 8))) if st else 8
         cv.create_text(
-            x1 + 18, y1 + 126,
+            x1 + 18, y1 + 126 * ry,
             text=f"交锋回合  {clashes} / {target}",
-            fill=C_TEXT_SUB, anchor="w", font=(FONT_UI, 10, "bold"),
+            fill=C_TEXT_SUB, anchor="w", font=(FONT_UI, self._fs(10), "bold"),
         )
-        pips_x1, pips_x2 = x1 + 136, x2 - 18
+        pips_x1, pips_x2 = x1 + int(round(136 * s_box)), x2 - 18
         if target > 12:
-            self._draw_progress_bar(pips_x1, y1 + 121, pips_x2, y1 + 131, clashes / target, C_CYAN)
+            self._draw_progress_bar(pips_x1, y1 + 121 * ry, pips_x2, y1 + 131 * ry, clashes / target, C_CYAN)
         else:
             pip_gap = 5
             pip_w = max(8.0, (pips_x2 - pips_x1 - pip_gap * (target - 1)) / target)
@@ -1345,7 +1412,7 @@ class DuelPanelApp:
                 px2 = px1 + pip_w
                 filled = i < clashes
                 self._rr(
-                    px1, y1 + 121, px2, y1 + 131, r=4,
+                    px1, y1 + 121 * ry, px2, y1 + 131 * ry, r=4,
                     fill=(C_CYAN if filled else "#162238"),
                     outline=(C_TEAM_A if filled else "#233554"),
                     width=1,
@@ -1354,7 +1421,7 @@ class DuelPanelApp:
         # 底部 1D 战术车距条（直观展示 A <-> B 交战距离）
         dist = st.get("dist_m") if st else None
         bar_x1, bar_x2 = x1 + 18, x2 - 18
-        bar_y = y1 + 151
+        bar_y = y1 + 151 * ry
         self._rr(bar_x1, bar_y - 5, bar_x2, bar_y + 5, r=5, fill="#0b1324", outline="#1b2c4a", width=1)
         # 黄金交锋甜区 (0.95m ~ 1.50m 映射在 0.6m ~ 2.4m 区间)
         def _map_d(d_val: float) -> float:
@@ -1367,9 +1434,9 @@ class DuelPanelApp:
             mx = _map_d(dist)
             mc = C_GREEN if 0.95 <= dist <= 1.25 else (C_RED if dist < 0.90 else C_AMBER)
             cv.create_oval(mx - 6, bar_y - 6, mx + 6, bar_y + 6, fill=mc, outline=C_TEXT, width=1.5)
-        cv.create_text(bar_x1 + 2, bar_y + 13, text="近距 0.6m", fill=C_TEXT_DIM, anchor="w", font=(FONT_UI, 8))
-        cv.create_text((zx1 + zx2) / 2, bar_y + 13, text="交锋区", fill="#34d399", font=(FONT_UI, 8, "bold"))
-        cv.create_text(bar_x2 - 2, bar_y + 13, text="远距 2.4m", fill=C_TEXT_DIM, anchor="e", font=(FONT_UI, 8))
+        cv.create_text(bar_x1 + 2, bar_y + 13 * ry, text="近距 0.6m", fill=C_TEXT_DIM, anchor="w", font=(FONT_UI, self._fs(8)))
+        cv.create_text((zx1 + zx2) / 2, bar_y + 13 * ry, text="交锋区", fill="#34d399", font=(FONT_UI, self._fs(8), "bold"))
+        cv.create_text(bar_x2 - 2, bar_y + 13 * ry, text="远距 2.4m", fill=C_TEXT_DIM, anchor="e", font=(FONT_UI, self._fs(8)))
 
     def _draw_start_button(self, x1, y1, x2, y2, st: dict | None, pulse: float):
         cv = self.canvas
@@ -1461,23 +1528,26 @@ class DuelPanelApp:
 
         cx = (x1 + x2) / 2.0
         cy = (y1 + y2) / 2.0 + dy
+        s_box = min(1.38, self._font_scale)
 
-        cv.create_text(cx, cy - 18, text=f"{icon}  {headline}", fill=C_TEXT, font=(FONT_UI, 19, "bold"))
+        cv.create_text(cx, cy - 18 * s_box, text=f"{icon}  {headline}", fill=C_TEXT, font=(FONT_UI, self._fs(19), "bold"))
         # 子说明深色半透底条（动态测宽确保任意字体不截断）
         s_meas = self._font_sub.measure(sub)
-        sub_w = min(x2 - x1 - 24, max(210, s_meas + 28))
-        self._rr(cx - sub_w / 2, cy + 16, cx + sub_w / 2, cy + 44, r=11, fill="#06121f", outline="")
-        cv.create_text(cx, cy + 30, text=sub, fill="#e2e8f0", font=(FONT_UI, 10, "bold"))
+        sub_w = min(x2 - x1 - 24, max(210 * s_box, s_meas + 28))
+        self._rr(cx - sub_w / 2, cy + 16 * s_box, cx + sub_w / 2, cy + 44 * s_box, r=11, fill="#06121f", outline="")
+        cv.create_text(cx, cy + 30 * s_box, text=sub, fill="#e2e8f0", font=(FONT_UI, self._fs(10), "bold"))
 
         self._register_btn("start", x1, y1, x2, y2)
 
     def _draw_vision_card(self, x1, y1, x2, y2, st: dict | None, pulse: float):
         cv = self.canvas
+        s_box = min(1.38, self._font_scale)
         v_on = bool(st and st.get("vision_online"))
         v_fps = float(st.get("vision_fps", 0.0) or 0.0) if st else 0.0
         thr_key = str(st.get("vision_threat", "NONE") or "NONE") if st else "NONE"
         open_key = str(st.get("vision_open_side", "NONE") or "NONE") if st else "NONE"
         v_hit = bool(st and st.get("vision_contact"))
+        v_bd = str(st.get("vision_backend", "") or "").upper() if st else ""
         tempo = str(st.get("tempo_mode", "均势博弈") or "均势博弈") if st else "待机"
 
         bd = C_GREEN if v_hit else (C_CYAN if (v_on and thr_key != "NONE") else (C_BORDER_HI if v_on else C_BORDER))
@@ -1485,15 +1555,16 @@ class DuelPanelApp:
         self._rr(x1, y1, x2, y2, r=18, fill=C_CARD_ALT, outline=bd, width=2.0 if (v_hit or thr_key != "NONE") else 1.3)
 
         # 标题行
-        cv.create_text(x1 + 12, y1 + 18, text="👁 前置视觉", fill=C_CYAN, anchor="w", font=(FONT_UI, 11, "bold"))
+        title_txt = "👁 NPU 视觉" if v_bd.startswith("NPU") else "👁 前置视觉"
+        cv.create_text(x1 + 12, y1 + 18 * s_box, text=title_txt, fill=C_CYAN, anchor="w", font=(FONT_UI, self._fs(11), "bold"))
         fps_txt = f"{v_fps:.0f}fps" if v_on else "离线"
         fps_col = C_GREEN if (v_on and v_fps >= 12.0) else (C_AMBER if v_on else C_TEXT_DIM)
-        self._draw_pill(x2 - 68, y1 + 8, x2 - 10, y1 + 28, fps_txt, "#081426", fps_col, fps_col, font_size=9)
+        self._draw_pill(x2 - int(round(68 * s_box)), y1 + 8 * s_box, x2 - 10, y1 + 28 * s_box, fps_txt, "#081426", fps_col, fps_col, font_size=9)
 
-        # 左侧 200x150 实时带框相机画面（自适应收缩不越界）
-        img_max_w = min(200, max(140, int((x2 - x1) - 114)))
-        img_h = min(150, int(y2 - y1 - 46))
-        img_x1, img_y1 = x1 + 10, y1 + 34
+        # 左侧实时带框相机画面（自适应收缩不越界）
+        img_max_w = min(int(round(200 * s_box)), max(140, int((x2 - x1) - int(round(114 * s_box)))))
+        img_h = max(120, int(y2 - y1 - int(round(46 * s_box))))
+        img_x1, img_y1 = x1 + 10, y1 + int(round(34 * s_box))
         img_x2, img_y2 = img_x1 + img_max_w, img_y1 + img_h
         cv.create_rectangle(img_x1 - 1, img_y1 - 1, img_x2 + 1, img_y2 + 1, fill="#050912", outline=bd, width=1.4)
         if self._vision_photo is not None:
@@ -1501,7 +1572,7 @@ class DuelPanelApp:
         else:
             cv.create_text(
                 (img_x1 + img_x2) / 2, (img_y1 + img_y2) / 2,
-                text="前置相机画面\n加载/离线中", fill=C_TEXT_DIM, justify="center", font=(FONT_UI, 10),
+                text="前置相机画面\n加载/离线中", fill=C_TEXT_DIM, justify="center", font=(FONT_UI, self._fs(10)),
             )
 
         # 右侧三组垂直视觉/战术胶囊
@@ -1523,14 +1594,15 @@ class DuelPanelApp:
             ry1 = img_y1 + idx * (row_h + 6)
             ry2 = min(img_y2, ry1 + row_h)
             self._rr(px1, ry1, px2, ry2, r=9, fill=bg, outline="#1f3152", width=1)
-            cv.create_text((px1 + px2) / 2, ry1 + 11, text=lbl, fill=C_TEXT_DIM, font=(FONT_UI, 8))
-            cv.create_text((px1 + px2) / 2, ry2 - 12, text=val, fill=fg, font=(FONT_UI, 10, "bold"))
+            cv.create_text((px1 + px2) / 2, ry1 + int(round(11 * s_box)), text=lbl, fill=C_TEXT_DIM, font=(FONT_UI, self._fs(8)))
+            cv.create_text((px1 + px2) / 2, ry2 - int(round(12 * s_box)), text=val, fill=fg, font=(FONT_UI, self._fs(10), "bold"))
 
     def _draw_estop_button(self, x1, y1, x2, y2, st: dict | None, pulse: float):
         cv = self.canvas
         pressed = self._pressed_id == "estop"
         is_estop = bool(st and st.get("phase") == "ESTOP")
         dy = 3 if pressed else 0
+        s_box = min(1.38, self._font_scale)
 
         fill = C_RED_DARK if pressed else ("#b91c1c" if (is_estop and pulse < 0.5) else C_RED_DEEP)
         bd = "#fecaca" if (is_estop and pulse > 0.5) else "#f87171"
@@ -1552,9 +1624,9 @@ class DuelPanelApp:
 
         cx = (x1 + x2) / 2.0
         cy = (y1 + y2) / 2.0 + dy
-        cv.create_text(cx, cy - 22, text="■  紧急停止", fill=C_TEXT, font=(FONT_UI, 22, "bold"))
-        cv.create_text(cx, cy + 10, text="E - S T O P", fill="#fecaca", font=(FONT_MONO, 14, "bold"))
-        cv.create_text(cx, cy + 36, text="任意一屏按下，双车毫秒级瞬停", fill="#fee2e2", font=(FONT_UI, 10))
+        cv.create_text(cx, cy - 22 * s_box, text="■  紧急停止", fill=C_TEXT, font=(FONT_UI, self._fs(22), "bold"))
+        cv.create_text(cx, cy + 10 * s_box, text="E - S T O P", fill="#fecaca", font=(FONT_MONO, self._fs(14), "bold"))
+        cv.create_text(cx, cy + 36 * s_box, text="任意一屏按下，双车毫秒级瞬停", fill="#fee2e2", font=(FONT_UI, self._fs(10)))
 
         self._register_btn("estop", x1, y1, x2, y2)
 
@@ -1566,7 +1638,7 @@ class DuelPanelApp:
         )
         self.canvas.create_text(
             (x1 + x2) / 2, (y1 + y2) / 2 + (1 if pressed else 0),
-            text=label, fill=C_TEXT, font=(FONT_UI, 12, "bold"),
+            text=label, fill=C_TEXT, font=(FONT_UI, self._fs(12), "bold"),
         )
         self._register_btn(bid, x1, y1, x2, y2)
 
@@ -1574,21 +1646,24 @@ class DuelPanelApp:
         cv = self.canvas
         cy = (y1 + y2) / 2.0
         on = self.arms_enabled
+        s_box = min(1.38, self._font_scale)
         # 外框背景胶囊
         self._rr(x1, y1, x2, y2, r=10, fill="#0b1526", outline=C_BORDER_HI if on else C_BORDER, width=1.1)
         # 滑动轨道
-        tx1, tx2 = x1 + 10, x1 + 54
-        ty1, ty2 = cy - 11, cy + 11
-        self._rr(tx1, ty1, tx2, ty2, r=11, fill=C_GREEN_DEEP if on else "#334155", outline="")
+        tx1, tx2 = x1 + 10, x1 + int(round(54 * s_box))
+        tr = 11 * s_box
+        ty1, ty2 = cy - tr, cy + tr
+        self._rr(tx1, ty1, tx2, ty2, r=tr, fill=C_GREEN_DEEP if on else "#334155", outline="")
         # 白色圆滑块
-        kx = tx2 - 11 if on else tx1 + 11
-        cv.create_oval(kx - 8.5, cy - 8.5, kx + 8.5, cy + 8.5, fill=C_TEXT, outline="")
+        kr = 8.5 * s_box
+        kx = tx2 - tr if on else tx1 + tr
+        cv.create_oval(kx - kr, cy - kr, kx + kr, cy + kr, fill=C_TEXT, outline="")
         cv.create_text(
             tx2 + 10, cy,
             text="双臂挥剑" if on else "仅底盘",
             fill=C_TEXT if on else C_TEXT_SUB,
             anchor="w",
-            font=(FONT_UI, 12, "bold"),
+            font=(FONT_UI, self._fs(12), "bold"),
         )
         self._register_btn("arms", x1, y1, x2, y2)
 
@@ -1605,7 +1680,7 @@ class DuelPanelApp:
         )
         self.canvas.create_text(
             (x1 + x2) / 2, (y1 + y2) / 2 + (1 if pressed else 0),
-            text=lbl, fill=fg, font=(FONT_UI, 11, "bold"),
+            text=lbl, fill=fg, font=(FONT_UI, self._fs(11), "bold"),
         )
         self._register_btn("auto_loop", x1, y1, x2, y2)
 

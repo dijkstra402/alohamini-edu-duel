@@ -116,45 +116,55 @@ SA_MIN_RUN_VOLT = 9.9
 SA_OPP_STILL_RADIUS_M = 0.055
 SA_OPP_STILL_STOP_S = 4.2
 
-# 8 套明快剑盾连招（凌厉出剑节拍 0.36~0.46s + 1.06m 安全接触距 + 干脆点斩/防反连招）
+# 8 套明快剑盾连招（凌厉出剑节拍 0.36~0.46s + 1.04m 安全接触距 + 干脆点斩/防反连招）
 SA_COMBOS: dict[str, list[tuple[float, str, str, float, float, str, bool]]] = {
     "overhead_cleave": [
         (0.44, "OVERHEAD_PREP", "GUARD", 1.16, +0.14, "高举蓄力！", False),
-        (0.40, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 1.06, 0.00, "力劈华山前劈！", True),
+        (0.40, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "力劈华山前劈！", True),
     ],
     "pierce_lunge": [
         (0.40, "PIERCE_PREP", "BLOCK_HIGH", 1.18, -0.12, "收肘瞄准！", False),
-        (0.36, "PIERCE_THRUST", "SHIELD_BASH", 1.06, 0.00, "疾风直刺点盾！", True),
+        (0.36, "PIERCE_THRUST", "SHIELD_BASH", 1.04, 0.00, "疾风直刺点盾！", True),
     ],
     "double_sweep": [
         (0.42, "SWEEP_RIGHT", "SHIELD_WIDE", 1.12, +0.10, "右翼展剑横拉！", False),
-        (0.38, "SWEEP_LEFT", "SHIELD_WIDE", 1.06, -0.04, "左侧疾风横扫！", True),
-        (0.40, "THRUST_RIGHT", "SHIELD_COUNTER_PUSH", 1.06, +0.04, "跟进二连斜劈！", True),
+        (0.38, "SWEEP_LEFT", "SHIELD_WIDE", 1.04, -0.04, "左侧疾风横扫！", True),
+        (0.40, "THRUST_RIGHT", "SHIELD_COUNTER_PUSH", 1.04, +0.04, "跟进二连斜劈！", True),
     ],
     "bait_riposte": [
         (0.46, "HIGH_READY", "SHIELD_TAUNT", 1.28, -0.16, "虚步诱敌深入！", False),
-        (0.38, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 1.06, 0.00, "回马枪闪电直刺！", True),
+        (0.38, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "回马枪闪电直刺！", True),
     ],
     "low_uppercut": [
         (0.40, "FEINT_LEFT", "GUARD", 1.14, -0.14, "左晃骗盾！", False),
         (0.42, "LOW_SWEEP", "SHIELD_WIDE", 1.10, +0.10, "快速扫下盘！", False),
-        (0.38, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 1.06, 0.00, "低位撩剑挑击！", True),
+        (0.38, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "低位撩剑挑击！", True),
     ],
     "cross_x_slash": [
         (0.42, "OVERHEAD_PREP", "SHIELD_TAUNT", 1.16, +0.16, "十字斩起手蓄势！", False),
-        (0.38, "CROSS_SLASH_L", "SHIELD_WIDE", 1.06, -0.10, "斜角十字左斩！", True),
-        (0.38, "CROSS_SLASH_R", "SHIELD_COUNTER_PUSH", 1.06, +0.10, "反手交叉右劈！", True),
+        (0.38, "CROSS_SLASH_L", "SHIELD_WIDE", 1.04, -0.10, "斜角十字左斩！", True),
+        (0.38, "CROSS_SLASH_R", "SHIELD_COUNTER_PUSH", 1.04, +0.10, "反手交叉右劈！", True),
     ],
     "feint_blitz": [
         (0.40, "FEINT_RIGHT", "GUARD", 1.14, +0.16, "右虚晃晃开重心！", False),
-        (0.36, "QUICK_JAB", "SHIELD_COUNTER_PUSH", 1.06, -0.02, "闪电抢刺中路！", True),
-        (0.40, "SWEEP_LEFT", "SHIELD_WIDE", 1.06, -0.08, "衔接横扫追砍！", True),
+        (0.36, "QUICK_JAB", "SHIELD_COUNTER_PUSH", 1.04, -0.02, "闪电抢刺中路！", True),
+        (0.40, "SWEEP_LEFT", "SHIELD_WIDE", 1.04, -0.08, "衔接横扫追砍！", True),
     ],
     "whirlwind_flurry": [
         (0.42, "SPIN_FLOURISH", "SHIELD_TAUNT", 1.18, -0.14, "旋腕花式亮剑！", False),
-        (0.40, "SWEEP_RIGHT", "SHIELD_WIDE", 1.08, +0.12, "旋身右弧劈！", True),
-        (0.38, "PIERCE_THRUST", "SHIELD_BASH", 1.06, 0.00, "收尾疾刺点盾！", True),
+        (0.40, "SWEEP_RIGHT", "SHIELD_WIDE", 1.06, +0.12, "旋身右弧劈！", True),
+        (0.38, "PIERCE_THRUST", "SHIELD_BASH", 1.04, 0.00, "收尾疾刺点盾！", True),
     ],
+}
+COMBO_ZH = {
+    "overhead_cleave": "力劈华山",
+    "pierce_lunge": "疾风直刺",
+    "double_sweep": "双翼连扫",
+    "bait_riposte": "虚步反刺",
+    "low_uppercut": "低位撩挑",
+    "cross_x_slash": "十字交叉斩",
+    "feint_blitz": "虚晃抢刺",
+    "whirlwind_flurry": "旋风连斩",
 }
 # A、B 两车共用 8 套高烈度连招并保留鲜明流派倾向
 SA_COMBO_POOL = {
@@ -380,6 +390,29 @@ class AdaptivePolicy:
             pool,
             key=lambda c: (self.rewards.get(c, 0.0) / self.tries[c]) if self.tries.get(c, 0.0) > 1e-6 else 0.50,
         )
+
+    def summary(self, pool: list[str], top_n: int = 4) -> list[dict]:
+        """返回 Bandit 选招统计（按平滑胜率降序，供实时战报展示）。"""
+        rows = []
+        for c in pool:
+            t = self.tries.get(c, 0.0)
+            r = self.rewards.get(c, 0.0)
+            mean = (r / t) if t > 1e-6 else 0.50
+            rows.append({
+                "name": c,
+                "zh": COMBO_ZH.get(c, c),
+                "score_pct": round(100.0 * mean, 1),
+                "tries": round(t, 1),
+            })
+        rows.sort(key=lambda x: (-x["score_pct"], -x["tries"], x["name"]))
+        return rows[:max(1, int(top_n))]
+
+    def threat_summary(self) -> dict[str, int]:
+        """返回对手来剑方位分布百分比。"""
+        tot = sum(self.opp_threats.values())
+        if tot <= 1e-6:
+            return {k: 0 for k in self._THREAT_TO_BLOCK}
+        return {k: int(round(100.0 * v / tot)) for k, v in self.opp_threats.items()}
 
 
 def _detect_subnet_broadcast() -> str:
@@ -821,7 +854,11 @@ class OnboardDuelEngine(Node):
         self.vision_shield_cx = 0.0
         self.vision_opp_sword_ok = False
         self.vision_opp_shield_ok = False
+        self.vision_backend = "color"
         self.peer_vision_contact = False
+        self._match_attacks = 0
+        self._match_hits = 0
+        self._match_blocks = 0
 
         # 无网/免建图纯激光雷达对手追踪、6 层硬安全护盾与独立反应式 AI 状态
         self.lidar_opp_xy: tuple[float, float] | None = None
@@ -1547,7 +1584,11 @@ class OnboardDuelEngine(Node):
             rid = msg.get("rid")
             if rid != self.peer_id:
                 continue
-            self.peer_ip = addr[0]
+            if addr[0] != self.peer_ip:
+                old_ip = self.peer_ip
+                self.peer_ip = addr[0]
+                if self.phase == "IDLE" and (not old_ip or old_ip != self.peer_ip):
+                    self.last_event = f"📡 已自动发现并锁连对端 {self.peer_id} ({self.peer_ip})"
             mtype = msg.get("t")
             if self.standalone:
                 # 雷达自主模式：仅处理极轻量「同步起跑 / 同步停机」事件，绝不依赖心跳
@@ -1611,6 +1652,7 @@ class OnboardDuelEngine(Node):
             self.vision_opp_sword_ok = bool(opp_sw.get("ok", False))
             self.vision_opp_shield_ok = bool(sh.get("ok", False))
             self.vision_shield_cx = float(sh.get("cx", 0.0) or 0.0) if self.vision_opp_shield_ok else 0.0
+            self.vision_backend = str(latest.get("backend", "color") or "color")
 
     def _vision_fresh(self, now: float) -> bool:
         return (now - self.vision_rx_at) < 0.50
@@ -2190,6 +2232,9 @@ class OnboardDuelEngine(Node):
         self._recoil_mode = ""
         self._react_until = 0.0
         self._react_mode = ""
+        self._match_attacks = 0
+        self._match_hits = 0
+        self._match_blocks = 0
         self._stall_since = None
         self.combat_state = self._agent_state
         self.dynamic_strike_pose = ""
@@ -2464,8 +2509,8 @@ class OnboardDuelEngine(Node):
         if rng.random() < 0.30:
             open_side *= -1.0
         self._agent_anchor_xy = (
-            opp_xy[0] - rng.uniform(1.00, 1.16) * ux + open_side * rng.uniform(0.30, 0.46) * lx,
-            opp_xy[1] - rng.uniform(1.00, 1.16) * uy + open_side * rng.uniform(0.30, 0.46) * ly,
+            opp_xy[0] - rng.uniform(1.00, 1.16) * ux + open_side * rng.uniform(0.36, 0.54) * lx,
+            opp_xy[1] - rng.uniform(1.00, 1.16) * uy + open_side * rng.uniform(0.36, 0.54) * ly,
         )
 
     def _tick_autonomous_combat(self, now: float, dt: float, *, standalone: bool):
@@ -2698,6 +2743,7 @@ class OnboardDuelEngine(Node):
                     else:
                         self._set_arms(n_sw, nxt[2], max(0.32, nxt[0] * 0.78), force=True)
                 else:
+                    self._match_attacks += 1
                     if standalone:
                         self.clash_count += 1
                         self._sa_attack_count += 1
@@ -2709,6 +2755,8 @@ class OnboardDuelEngine(Node):
                         won_clash = sa_hit
                     else:
                         won_clash = (self._ref_last_winner == self.robot_id) and not self._ref_last_was_block
+                    if won_clash:
+                        self._match_hits += 1
 
                     if (
                         won_clash
@@ -2755,6 +2803,7 @@ class OnboardDuelEngine(Node):
             if not arm_attack_safe:
                 self._set_arms("GUARD", "BLOCK_HIGH", 0.42)
             if elapsed >= 0.46:
+                self._match_blocks += 1
                 if standalone:
                     self.clash_count += 1
                     self._sa_block_count += 1
@@ -2829,8 +2878,8 @@ class OnboardDuelEngine(Node):
                 to_mid_x, to_mid_y = self.mid[0] - my_pose[0], self.mid[1] - my_pose[1]
                 open_side = 1.0 if (to_mid_x * lx + to_mid_y * ly) >= 0.0 else -1.0
                 raw_goal = (
-                    peer_pose_xy[0] - 1.28 * ux + open_side * 0.28 * lx,
-                    peer_pose_xy[1] - 1.28 * uy + open_side * 0.28 * ly,
+                    peer_pose_xy[0] - 1.30 * ux + open_side * 0.36 * lx,
+                    peer_pose_xy[1] - 1.30 * uy + open_side * 0.36 * ly,
                 )
         else:  # orbit
             if now >= self._react_until:
@@ -2844,12 +2893,12 @@ class OnboardDuelEngine(Node):
             elif fw == "angle_step" and self._agent_anchor_xy is not None:
                 raw_goal = self._agent_anchor_xy
             elif fw == "press_stalk":
-                sway = 0.16 * math.sin(now * 2.0)
-                raw_goal = (peer_pose_xy[0] - 1.16 * ux + sway * lx, peer_pose_xy[1] - 1.16 * uy + sway * ly)
+                sway = 0.22 * math.sin(now * 2.6)
+                raw_goal = (peer_pose_xy[0] - 1.14 * ux + sway * lx, peer_pose_xy[1] - 1.14 * uy + sway * ly)
             else:
                 raw_goal = (
-                    peer_pose_xy[0] - 1.20 * ux + self._agent_orbit_dir * 0.28 * lx,
-                    peer_pose_xy[1] - 1.20 * uy + self._agent_orbit_dir * 0.28 * ly,
+                    peer_pose_xy[0] - 1.18 * ux + self._agent_orbit_dir * 0.40 * lx,
+                    peer_pose_xy[1] - 1.18 * uy + self._agent_orbit_dir * 0.40 * ly,
                 )
 
         if now >= self._recoil_until and now < self._react_until:
@@ -3426,13 +3475,14 @@ class OnboardDuelEngine(Node):
                 else:
                     self._tick_autonomous_combat(now, dt, standalone=False)
 
-        # 25 Hz 发送 UDP 同步报文
+        # 25 Hz 发送 UDP 同步报文；未连线时每 0.6s 刷新子网广播自动发现对端
         if now - self._last_sync_tx >= 0.04:
             self._last_sync_tx = now
             self._udp_seq += 1
-            bcast = (now - self.peer_rx_at > PEER_STALE_S) and (now - self._last_bcast_at >= 1.0)
+            bcast = (now - self.peer_rx_at > PEER_STALE_S) and (now - self._last_bcast_at >= 0.6)
             if bcast:
                 self._last_bcast_at = now
+                self._subnet_bcast = _detect_subnet_broadcast() or self._subnet_bcast
             pkt = {
                 "t": "sync",
                 "rid": self.robot_id,
@@ -3542,6 +3592,16 @@ class OnboardDuelEngine(Node):
                     "vision_contact": self.vision_contact,
                     "vision_opp_sword": self.vision_opp_sword_ok,
                     "vision_opp_shield": self.vision_opp_shield_ok,
+                    "vision_backend": self.vision_backend,
+                    "ai_report": {
+                        "attacks": self._match_attacks,
+                        "hits": self._match_hits,
+                        "blocks": self._match_blocks,
+                        "hit_rate_pct": round(100.0 * self._match_hits / self._match_attacks, 1) if self._match_attacks > 0 else 0.0,
+                        "top_combos": self.bandit.summary(SA_COMBO_POOL.get(self.robot_id, list(SA_COMBOS.keys())), top_n=4),
+                        "opp_threats": self.bandit.threat_summary(),
+                        "vision_backend": self.vision_backend,
+                    },
                     "arms_enabled": self.arms_enabled,
                     "arms_ready": self._arms_ready(),
                     "motion_enabled": self.actuator_enabled,
@@ -3604,6 +3664,16 @@ class OnboardDuelEngine(Node):
                 "vision_contact": self.vision_contact,
                 "vision_opp_sword": self.vision_opp_sword_ok,
                 "vision_opp_shield": self.vision_opp_shield_ok,
+                "vision_backend": self.vision_backend,
+                "ai_report": {
+                    "attacks": self._match_attacks,
+                    "hits": self._match_hits,
+                    "blocks": self._match_blocks,
+                    "hit_rate_pct": round(100.0 * self._match_hits / self._match_attacks, 1) if self._match_attacks > 0 else 0.0,
+                    "top_combos": self.bandit.summary(SA_COMBO_POOL.get(self.robot_id, list(SA_COMBOS.keys())), top_n=4),
+                    "opp_threats": self.bandit.threat_summary(),
+                    "vision_backend": self.vision_backend,
+                },
                 "arms_enabled": self.arms_enabled,
                 "arms_ready": self._arms_ready(),
                 "motion_enabled": self.motion_enabled,
@@ -3651,6 +3721,19 @@ body{margin:0;padding:12px;background:var(--bg);color:var(--txt);font-family:-ap
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
 .btn-sm{border:1px solid #334155;background:#132038;color:var(--txt);border-radius:12px;padding:12px 8px;font-size:14px;font-weight:700;cursor:pointer}
 .ev{font-size:13px;color:#cbd5e1;line-height:1.45;min-height:36px}
+.ai-sum{cursor:pointer;font-size:13px;font-weight:800;color:var(--cyan);list-style:none;display:flex;justify-content:space-between;align-items:center}
+.ai-sum::-webkit-details-marker{display:none}
+.ai-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0}
+.ai-k{background:#09101f;border:1px solid #1e293b;border-radius:10px;padding:6px 4px;text-align:center}
+.ai-k b{display:block;font-size:15px;color:#f8fafc}
+.ai-k span{font-size:10px;color:#94a3b8}
+.bar-row{display:flex;align-items:center;gap:6px;margin:5px 0;font-size:12px}
+.bar-lbl{width:82px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar-bg{flex:1;height:8px;background:#09101f;border-radius:999px;overflow:hidden;border:1px solid #1e293b}
+.bar-fg{height:100%;background:linear-gradient(90deg,#0284c7,#38bdf8)}
+.bar-val{width:44px;text-align:right;color:#94a3b8;font-variant-numeric:tabular-nums}
+.th-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.th-pill{padding:3px 8px;border-radius:999px;font-size:11px;background:#132038;border:1px solid #334155;color:#cbd5e1}
 .toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:#0f172a;border:1px solid var(--cyan);color:#e2e8f0;padding:8px 16px;border-radius:999px;font-size:13px;font-weight:700;display:none;z-index:9}
 .ok{color:#34d399} .bad{color:#f87171} .warn{color:#fbbf24}
 </style>
@@ -3704,6 +3787,20 @@ body{margin:0;padding:12px;background:var(--bg);color:var(--txt);font-family:-ap
   <div style="font-size:11px;color:#64748b;margin-bottom:4px">实时战况 / 提示</div>
   <div id="ev" class="ev">等待数据...</div>
 </div>
+
+<details id="ai_box" class="card">
+  <summary class="ai-sum"><span>🤖 AI 实时战报 · Bandit 选招与攻防统计</span><span id="vis_bdg" class="pill" style="font-size:10px;padding:2px 8px">COLOR</span></summary>
+  <div class="ai-kpis">
+    <div class="ai-k"><b id="ai_atk">0</b><span>出招数</span></div>
+    <div class="ai-k"><b id="ai_hit">0</b><span>有效命中</span></div>
+    <div class="ai-k"><b id="ai_rate">0%</b><span>命中率</span></div>
+    <div class="ai-k"><b id="ai_blk">0</b><span>防反次数</span></div>
+  </div>
+  <div style="font-size:11px;color:#64748b;margin-top:6px">UCB1 自适应招式胜率偏好 Top 4</div>
+  <div id="ai_combos"></div>
+  <div style="font-size:11px;color:#64748b;margin-top:8px">对手高频来剑方位记忆</div>
+  <div id="ai_threats" class="th-row"></div>
+</details>
 <div id="toast" class="toast"></div>
 
 <script>
@@ -3762,6 +3859,16 @@ async function poll(){
     bl.className='btn btn-loop'+(st.auto_loop_enabled?' on':'');
     document.getElementById('btn_arms').textContent=st.arms_enabled?'⚔ 双臂挥剑：开':'🛞 仅底盘：开';
     document.getElementById('ev').textContent=st.last_event||'--';
+    const rep=st.ai_report||{};
+    document.getElementById('vis_bdg').textContent=String(rep.vision_backend||st.vision_backend||'color').toUpperCase();
+    document.getElementById('ai_atk').textContent=rep.attacks||0;
+    document.getElementById('ai_hit').textContent=rep.hits||0;
+    document.getElementById('ai_rate').textContent=(Number(rep.hit_rate_pct||0).toFixed(0))+'%';
+    document.getElementById('ai_blk').textContent=rep.blocks||0;
+    const cs=Array.isArray(rep.top_combos)?rep.top_combos:[];
+    document.getElementById('ai_combos').innerHTML=cs.map(c=>'<div class="bar-row"><div class="bar-lbl">'+(c.zh||c.name)+'</div><div class="bar-bg"><div class="bar-fg" style="width:'+Math.min(100,Math.max(4,Number(c.score_pct||0)))+'%"></div></div><div class="bar-val">'+Number(c.score_pct||0).toFixed(0)+'%</div></div>').join('');
+    const th=rep.opp_threats||{};const thN={HIGH:'高位',LEFT:'左侧',RIGHT:'右侧',LOW:'低位',CENTER:'中路'};
+    document.getElementById('ai_threats').innerHTML=Object.keys(thN).map(k=>'<span class="th-pill">'+thN[k]+' '+(th[k]||0)+'%</span>').join('');
   }catch(e){document.getElementById('sub').textContent='HTTP 未连接: '+e;}
 }
 poll();setInterval(poll,500);
