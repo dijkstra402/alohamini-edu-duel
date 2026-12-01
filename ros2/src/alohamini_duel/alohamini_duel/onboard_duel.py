@@ -155,6 +155,51 @@ SA_COMBOS: dict[str, list[tuple[float, str, str, float, float, str, bool]]] = {
         (0.40, "SWEEP_RIGHT", "SHIELD_WIDE", 1.06, +0.12, "旋身右弧劈！", True),
         (0.38, "PIERCE_THRUST", "SHIELD_BASH", 1.04, 0.00, "收尾疾刺点盾！", True),
     ],
+    # 新增 8 套高观赏性剑盾绝学连招（3~4 拍连贯大动作 + 蛇形横移 + 1.04m 安全接触距）
+    "infinity_flourish": [
+        (0.40, "SKY_FLOURISH_L", "SHIELD_SKY_RAISE", 1.22, -0.14, "左翼扬剑画虹！", False),
+        (0.40, "SKY_FLOURISH_R", "SHIELD_PARRY_SWEEP", 1.14, +0.16, "右翼旋腕画∞剑花！", False),
+        (0.36, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "剑花敛锋闪电直刺！", True),
+        (0.38, "SWEEP_LEFT", "SHIELD_WIDE", 1.04, -0.10, "贴身横扫追斩！", True),
+    ],
+    "dragon_ascent": [
+        (0.42, "LOW_PREP", "SHIELD_FORTRESS", 1.20, -0.14, "重盾压阵伏身蓄力！", False),
+        (0.40, "DRAGON_RISE", "SHIELD_SKY_RAISE", 1.08, +0.12, "潜龙冲天大挑斩！", True),
+        (0.38, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "顺势泰山压顶重劈！", True),
+    ],
+    "backhand_whip": [
+        (0.44, "BACKHAND_COIL", "SHIELD_OPEN_BAIT", 1.22, +0.18, "背剑藏锋大开中门！", False),
+        (0.38, "BACKHAND_SNAP", "SHIELD_PARRY_SWEEP", 1.04, -0.12, "反手翻腕鞭抽快斩！", True),
+        (0.38, "CROSS_SLASH_L", "SHIELD_WIDE", 1.04, +0.06, "逆向十字封喉劈！", True),
+    ],
+    "tempest_four_hit": [
+        (0.38, "FEINT_LEFT", "GUARD", 1.16, -0.16, "疾步左晃夺先手！", False),
+        (0.34, "TEMPEST_HIGH", "SHIELD_FORTRESS", 1.04, +0.08, "疾风高路压顶劈！", True),
+        (0.36, "TEMPEST_LOW", "SHIELD_WIDE", 1.04, -0.10, "急落低扫下盘！", True),
+        (0.36, "QUICK_JAB", "SHIELD_BASH", 1.04, 0.00, "四连绝杀闪电点刺！", True),
+    ],
+    "shield_ram_riposte": [
+        (0.42, "FENCING_EN_GARDE", "SHIELD_FORTRESS", 1.18, +0.12, "重盾铁壁稳步前压！", False),
+        (0.38, "HIGH_READY", "SHIELD_PARRY_SWEEP", 1.08, -0.14, "大弧横拨荡开来剑！", False),
+        (0.38, "FINISHER_CLEAVE", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "破防瞬间雷霆重斩！", True),
+    ],
+    "twister_waltz": [
+        (0.40, "DOUBLE_SPIN_A", "SHIELD_TAUNT", 1.20, +0.22, "左旋身双剑花舞！", False),
+        (0.40, "DOUBLE_SPIN_B", "SHIELD_PARRY_SWEEP", 1.12, -0.22, "右跨步反手旋剑！", False),
+        (0.38, "SWEEP_RIGHT", "SHIELD_WIDE", 1.04, +0.12, "弧线圆月斩腰！", True),
+        (0.38, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 1.04, -0.04, "回挑收剑点杀！", True),
+    ],
+    "imperial_finisher": [
+        (0.46, "FINISHER_APEX", "SHIELD_SKY_RAISE", 1.24, -0.16, "剑盾齐举高空蓄威！", False),
+        (0.38, "FINISHER_CLEAVE", "SHIELD_FORTRESS", 1.04, 0.00, "天穹绝杀凌空劈落！", True),
+        (0.38, "THRUST_RIGHT", "SHIELD_BASH", 1.04, +0.08, "斜肩追心补刺！", True),
+    ],
+    "fencer_trifecta": [
+        (0.38, "FENCING_EN_GARDE", "GUARD", 1.18, +0.14, "西洋剑士标准亮剑！", False),
+        (0.34, "QUICK_JAB", "SHIELD_WIDE", 1.06, -0.06, "前点试探佯攻！", True),
+        (0.36, "THRUST_LEFT", "SHIELD_PARRY_SWEEP", 1.04, +0.10, "左翼穿云快刺！", True),
+        (0.36, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "三连刺终结一击！", True),
+    ],
 }
 COMBO_ZH = {
     "overhead_cleave": "力劈华山",
@@ -165,21 +210,44 @@ COMBO_ZH = {
     "cross_x_slash": "十字交叉斩",
     "feint_blitz": "虚晃抢刺",
     "whirlwind_flurry": "旋风连斩",
+    "infinity_flourish": "剑花破空",
+    "dragon_ascent": "潜龙升天",
+    "backhand_whip": "反手鞭斩",
+    "tempest_four_hit": "疾风四连斩",
+    "shield_ram_riposte": "铁壁盾冲",
+    "twister_waltz": "双旋剑舞",
+    "imperial_finisher": "天穹绝杀",
+    "fencer_trifecta": "西洋三连刺",
 }
-# A、B 两车共用 8 套高烈度连招并保留鲜明流派倾向
+SHOWCASE_COMBOS = {
+    "infinity_flourish",
+    "dragon_ascent",
+    "backhand_whip",
+    "tempest_four_hit",
+    "shield_ram_riposte",
+    "twister_waltz",
+    "imperial_finisher",
+    "fencer_trifecta",
+}
+# A、B 两车共用 16 套高烈度连招并保留鲜明流派倾向（A 灵动花剑连击流 / B 霸气重劈盾冲流）
 SA_COMBO_POOL = {
     B: [
+        "imperial_finisher", "shield_ram_riposte", "dragon_ascent", "tempest_four_hit",
         "overhead_cleave", "whirlwind_flurry", "double_sweep", "cross_x_slash",
+        "backhand_whip", "twister_waltz", "infinity_flourish", "fencer_trifecta",
         "pierce_lunge", "feint_blitz", "low_uppercut", "bait_riposte",
     ],
     A: [
-        "cross_x_slash", "feint_blitz", "bait_riposte", "whirlwind_flurry",
+        "infinity_flourish", "fencer_trifecta", "twister_waltz", "backhand_whip",
+        "tempest_four_hit", "cross_x_slash", "feint_blitz", "bait_riposte",
+        "dragon_ascent", "imperial_finisher", "shield_ram_riposte", "whirlwind_flurry",
         "pierce_lunge", "low_uppercut", "double_sweep", "overhead_cleave",
     ],
 }
 COUNTER_POSES = (
     "PIERCE_THRUST", "OVERHEAD_CLEAVE", "SWEEP_LEFT", "LOW_UPPERCUT",
     "CROSS_SLASH_L", "CROSS_SLASH_R", "LOW_SWEEP",
+    "DRAGON_RISE", "BACKHAND_SNAP", "TEMPEST_HIGH", "FINISHER_CLEAVE",
 )
 
 
@@ -326,10 +394,10 @@ class AdaptivePolicy:
         "CENTER": "SHIELD_WIDE",
     }
     _OPEN_BONUS_COMBOS = {
-        "HIGH": ("overhead_cleave", "cross_x_slash", "pierce_lunge"),
-        "LEFT": ("double_sweep", "cross_x_slash", "feint_blitz", "bait_riposte"),
-        "RIGHT": ("double_sweep", "whirlwind_flurry", "feint_blitz", "bait_riposte"),
-        "CENTER": ("pierce_lunge", "feint_blitz", "low_uppercut", "whirlwind_flurry"),
+        "HIGH": ("overhead_cleave", "cross_x_slash", "pierce_lunge", "imperial_finisher", "dragon_ascent", "tempest_four_hit"),
+        "LEFT": ("double_sweep", "cross_x_slash", "feint_blitz", "bait_riposte", "backhand_whip", "infinity_flourish", "fencer_trifecta"),
+        "RIGHT": ("double_sweep", "whirlwind_flurry", "feint_blitz", "bait_riposte", "twister_waltz", "shield_ram_riposte"),
+        "CENTER": ("pierce_lunge", "feint_blitz", "low_uppercut", "whirlwind_flurry", "tempest_four_hit", "fencer_trifecta", "imperial_finisher"),
     }
 
     def __init__(self, *, decay: float = 0.88, explore_c: float = 0.45):
@@ -2675,7 +2743,11 @@ class OnboardDuelEngine(Node):
                 self._agent_aim_start = now
                 step0 = SA_COMBOS[self._agent_combo_name][0]
                 self._set_arms(step0[1], step0[2], max(0.34, step0[0] * 0.80), force=True)
-                self.last_event = f"🎯 {self.robot_id} 锁瞄蓄力：{step0[5]}"
+                zh = COMBO_ZH.get(self._agent_combo_name, self._agent_combo_name)
+                if self._agent_combo_name in SHOWCASE_COMBOS:
+                    self.last_event = f"🔥 {self.robot_id} 绝学【{zh}】：{step0[5]}"
+                else:
+                    self.last_event = f"🎯 {self.robot_id} 锁瞄【{zh}】：{step0[5]}"
 
         elif st == "aim_lock":
             steps = SA_COMBOS.get(self._agent_combo_name, SA_COMBOS["pierce_lunge"])
@@ -2767,7 +2839,11 @@ class OnboardDuelEngine(Node):
                     ):
                         self._agent_in_pursuit = True
                         self._agent_pursuit_count += 1
-                        self._agent_combo_name = rng.choice(["pierce_lunge", "double_sweep", "cross_x_slash", "feint_blitz"])
+                        self._agent_combo_name = rng.choice([
+                            "pierce_lunge", "double_sweep", "cross_x_slash", "feint_blitz",
+                            "infinity_flourish", "tempest_four_hit", "backhand_whip",
+                            "imperial_finisher", "fencer_trifecta",
+                        ])
                         self._agent_combo_idx = 0
                         self._agent_dynamic_strike = rng.choice(COUNTER_POSES)
                         self._agent_state = "aim_lock"
@@ -2788,9 +2864,9 @@ class OnboardDuelEngine(Node):
                 self._agent_state_since = now
                 self._agent_counter_pose = rng.choice(COUNTER_POSES)
                 sh = (
-                    "SHIELD_WIDE"
-                    if self._agent_counter_pose in ("SWEEP_LEFT", "CROSS_SLASH_L", "LOW_SWEEP")
-                    else "SHIELD_COUNTER_PUSH"
+                    "SHIELD_PARRY_SWEEP"
+                    if self._agent_counter_pose in ("SWEEP_LEFT", "CROSS_SLASH_L", "LOW_SWEEP", "BACKHAND_SNAP")
+                    else ("SHIELD_FORTRESS" if self._agent_counter_pose in ("FINISHER_CLEAVE", "TEMPEST_HIGH") else "SHIELD_COUNTER_PUSH")
                 )
                 if arm_attack_safe:
                     self._set_arms(self._agent_counter_pose, sh, 0.36, force=True)
@@ -2882,9 +2958,19 @@ class OnboardDuelEngine(Node):
                     peer_pose_xy[1] - 1.30 * uy + open_side * 0.36 * ly,
                 )
         else:  # orbit
-            if now >= self._react_until:
-                self._set_arms("HIGH_READY" if self.robot_id == B else "GUARD", pref_guard, 0.48)
             fw = self._agent_footwork
+            if now >= self._react_until:
+                if fw == "bait_pause":
+                    if int(now / 0.55) % 2 == 0:
+                        self._set_arms("DOUBLE_SPIN_A", "SHIELD_OPEN_BAIT", 0.50)
+                    else:
+                        self._set_arms("DOUBLE_SPIN_B", "SHIELD_TAUNT", 0.50)
+                elif fw == "press_stalk":
+                    self._set_arms("FENCING_EN_GARDE", "SHIELD_FORTRESS", 0.48)
+                elif fw == "angle_step":
+                    self._set_arms("SKY_FLOURISH_R", "SHIELD_PARRY_SWEEP", 0.50)
+                else:
+                    self._set_arms("HIGH_READY" if self.robot_id == B else "GUARD", pref_guard, 0.48)
             if fw == "bait_pause":
                 if dist > 1.34:
                     raw_goal = (peer_pose_xy[0] - 1.20 * ux, peer_pose_xy[1] - 1.20 * uy)

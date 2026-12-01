@@ -580,6 +580,17 @@ class DuelPanelApp:
         self._prev_vcontact: bool = False
         self._prev_scores: tuple[int, int] | None = None
         self._prev_event: str = ""
+        self._prev_combo: str = ""
+        self._showcase_zh = {
+            "infinity_flourish": "剑花破空",
+            "dragon_ascent": "潜龙升天",
+            "backhand_whip": "反手鞭斩",
+            "tempest_four_hit": "疾风四连斩",
+            "shield_ram_riposte": "铁壁盾冲",
+            "twister_waltz": "双旋剑舞",
+            "imperial_finisher": "天穹绝杀",
+            "fencer_trifecta": "西洋三连刺",
+        }
 
         root.title(f"AlohaMini 端侧击剑博弈 · {self.role_name}")
         root.configure(bg=C_BG)
@@ -807,6 +818,7 @@ class DuelPanelApp:
             impacts = int(st.get("impact_count", 0) or 0)
             vcontact = bool(st.get("vision_contact", False))
             ev = str(st.get("last_event", "") or "")
+            combo_now = str(st.get("combo_name", "") or "")
 
             rid = str(st.get("robot_id", self.robot_id))
             voice_host = bool(st.get("standalone")) or (rid == "sword_a")
@@ -873,6 +885,8 @@ class DuelPanelApp:
                             self._trigger_flash("#38bdf8", "⚡ 剑刃金属交击！", 0.45, "clash")
                     elif vcontact and not self._prev_vcontact:
                         self._trigger_flash("#38bdf8", "⚡ 剑盾交锋碰撞！", 0.45, "clash")
+                    elif combo_now in self._showcase_zh and (combo_now != self._prev_combo or (ev != self._prev_event and "绝学【" in ev)):
+                        self._trigger_flash("#e879f9", f"✨ 绝学 · {self._showcase_zh[combo_now]}！", 0.65, "clash")
 
                 if (1.0 < batt_v < 10.8) or (ev != self._prev_event and "电量偏低" in ev):
                     self.sfx.play_voice("v_low_bat", cooldown_s=45.0)
@@ -882,6 +896,7 @@ class DuelPanelApp:
             self._prev_impacts = impacts
             self._prev_vcontact = vcontact
             self._prev_event = ev
+            self._prev_combo = combo_now
 
         self.status = st
         if st is not None and "arms_enabled" in st:
