@@ -286,9 +286,9 @@ class ArmImpactDetector:
         spike_thresh: float = 165.0,
         cur_thresh: float = 45.0,
         cooldown_s: float = 0.65,
-        wrist_cur_a: float = 1.60,
-        arm_cur_a: float = 2.10,
-        recoil_cooldown_s: float = 0.25,
+        wrist_cur_a: float = 1.20,
+        arm_cur_a: float = 1.75,
+        recoil_cooldown_s: float = 0.15,
     ):
         self.spike_thresh = float(spike_thresh)
         self.cur_thresh = float(cur_thresh)
@@ -1490,7 +1490,7 @@ class OnboardDuelEngine(Node):
                 self._impact_seq += 1
                 self.last_event = f"🔓 {self.robot_id} 检测到剑盾卡滞({reason}, d={blade_d:.2f}m)，双臂外展自动脱钩！"
         else:
-            self._set_arms("HIGH_READY" if "right" in jname else "GUARD", "SHIELD_WIDE", 0.30, force=True)
+            self._set_arms("GUARD", "SHIELD_WIDE", 0.36, force=True)
             with self.lock:
                 self._recoil_until = now + 0.60
                 self._recoil_mode = "peer_hook"
@@ -1543,14 +1543,18 @@ class OnboardDuelEngine(Node):
         self._last_arms = (sword_pose, shield_pose)
         now = time.monotonic()
         dur = max(0.18, float(duration_s))
+        r_start = self._arm_start_snapshot(RIGHT_ARM_JOINTS)
+        l_start = self._arm_start_snapshot(LEFT_ARM_JOINTS)
+        r_dur = dur
+        if SWORD_HAND.get(self.robot_id, "right") != "left" and r_start is not None and len(r_start) >= 4:
+            wf_delta = abs(float(right_t[3]) - float(r_start[3]))
+            r_dur = max(dur, 0.24 + 0.16 * wf_delta)
         self.impact_det.notify_arm_command(now)
         with self.lock:
             self._arm_target_r = tuple(float(v) for v in right_t)
             self._arm_target_l = tuple(float(v) for v in left_t)
-            self._arm_target_due_at = now + dur
-        r_start = self._arm_start_snapshot(RIGHT_ARM_JOINTS)
-        l_start = self._arm_start_snapshot(LEFT_ARM_JOINTS)
-        self.right_arm.send_goal_async(_arm_goal(RIGHT_ARM_JOINTS, right_t, dur, start_positions=r_start))
+            self._arm_target_due_at = now + max(r_dur, dur)
+        self.right_arm.send_goal_async(_arm_goal(RIGHT_ARM_JOINTS, right_t, r_dur, start_positions=r_start))
         self.left_arm.send_goal_async(_arm_goal(LEFT_ARM_JOINTS, left_t, dur, start_positions=l_start))
         self.arm_commands += 1
 
