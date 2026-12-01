@@ -873,29 +873,25 @@ class DuelPanelApp:
                     if (showdown_now and not self._prev_showdown) or (ev != self._prev_event and "巅峰对决" in ev):
                         self._trigger_flash("#facc15", f"⚡ 巅峰对决 · 蓄势待发！  A {sa} : {sb} B", 1.18, "salute")
                     elif self._prev_scores is not None and (sa, sb) != self._prev_scores and (sa + sb) > sum(self._prev_scores):
-                        self._trigger_flash(C_GREEN, f"★ 得分！当前 A {sa} : {sb} B", 0.70, "score")
+                        self._trigger_flash(C_GREEN, f"★ 3D破防有效命中 +1！  A {sa} : {sb} B", 0.72, "score")
                         if voice_host:
-                            self.sfx.play_voice("v_hit" if "命中" in ev else "v_block", cooldown_s=5.5)
-                    elif ev != self._prev_event and "拆招" in ev:
-                        self._trigger_flash(C_BLUE, "🛡 见招拆招 · 借势防反！", 0.50, "block")
-                    elif ev != self._prev_event and "变招" in ev:
-                        self._trigger_flash(C_AMBER, "👁  视觉临场变招破防！", 0.55, "clash")
-                    elif ev != self._prev_event and ("盾牌" in ev or "格挡" in ev or "换权" in ev):
-                        self._trigger_flash(C_BLUE, "🛡  盾挡反击！", 0.50, "block")
+                            self.sfx.play_voice("v_hit", cooldown_s=6.0)
+                    elif ev != self._prev_event and "化解" in ev:
+                        self._trigger_flash(C_BLUE, "🛡 叮！3D精准格挡化解（不计分·伺机防反）", 0.58, "block")
                         if voice_host:
-                            self.sfx.play_voice("v_block", cooldown_s=5.5)
+                            self.sfx.play_voice("v_block", cooldown_s=7.0)
                     elif impacts > self._prev_impacts:
                         imp_kind = str(st.get("last_impact_kind", "") or "")
                         if "shield" in imp_kind:
-                            self._trigger_flash(C_BLUE, "🛡 盾牌硬挡反震！", 0.45, "block")
-                            if voice_host:
-                                self.sfx.play_voice("v_block", cooldown_s=5.5)
+                            self._trigger_flash(C_BLUE, "🛡 盾牌实感受阻反震！", 0.45, "block")
                         else:
-                            self._trigger_flash("#38bdf8", "⚡ 剑刃金属交击！", 0.45, "clash")
-                    elif vcontact and not self._prev_vcontact:
-                        self._trigger_flash("#38bdf8", "⚡ 剑盾交锋碰撞！", 0.45, "clash")
+                            self._trigger_flash("#38bdf8", "⚡ 剑刃实感受阻交击！", 0.45, "clash")
+                    elif ev != self._prev_event and "拆招" in ev:
+                        self._trigger_flash(C_CYAN, "🛡 见招拆招 · 双臂跟挡！", 0.42, None)
+                    elif ev != self._prev_event and "变招" in ev:
+                        self._trigger_flash(C_AMBER, "👁  视觉临场变招直攻空档！", 0.48, "clash")
                     elif combo_now in self._showcase_zh and (combo_now != self._prev_combo or (ev != self._prev_event and "绝学【" in ev)):
-                        self._trigger_flash("#e879f9", f"✨ 绝学 · {self._showcase_zh[combo_now]}！", 0.65, "clash")
+                        self._trigger_flash("#e879f9", f"✨ 绝学 · {self._showcase_zh[combo_now]}！", 0.58, "clash")
 
                 if (1.0 < batt_v < 10.8) or (ev != self._prev_event and "电量偏低" in ev):
                     self.sfx.play_voice("v_low_bat", cooldown_s=45.0)

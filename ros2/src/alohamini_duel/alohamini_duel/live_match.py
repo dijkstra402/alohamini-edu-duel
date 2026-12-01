@@ -36,12 +36,12 @@ AGILE_YAW_SPEED = 0.82
 # 既确保温和剑盾交锋顺畅不被仲裁刹停，又保留 >=15cm 物理底盘安全净空
 AGILE_BASE_RADIUS = 0.37
 WALL_SAFE_RADIUS = 0.48
-MIN_SAFE_SEP = 1.08
-LUNGE_DIST = 1.15
-CLASH_DIST = 1.22
-ENGAGE_DIST = 1.28
-RETREAT_DIST = 1.36
-ORBIT_RADIUS_MAX = 0.78
+MIN_SAFE_SEP = 1.05
+LUNGE_DIST = 1.12
+CLASH_DIST = 1.18
+ENGAGE_DIST = 1.24
+RETREAT_DIST = 1.34
+ORBIT_RADIUS_MAX = 1.15
 FEINT_1_SPAN = 0.30
 FEINT_2_SPAN = 0.36
 BLOCK_ANGLE_DEG = 20.0
@@ -228,6 +228,107 @@ def sword_shield_clearance_m(right_q, left_q, *, blade_len_m: float = 0.48) -> t
     return blade_d, wrist_dx
 
 
+def _urdf_to_world_pt(pose: tuple[float, float, float], urdf_pt: tuple[float, float, float]) -> tuple[float, float, float]:
+    bx, by, bz = -urdf_pt[1], urdf_pt[0], urdf_pt[2]
+    c, s = math.cos(pose[2]), math.sin(pose[2])
+    return (pose[0] + c * bx - s * by, pose[1] + s * bx + c * by, bz)
+
+
+def _urdf_to_world_vec(pose: tuple[float, float, float], urdf_vec: tuple[float, float, float]) -> tuple[float, float, float]:
+    bx, by, bz = -urdf_vec[1], urdf_vec[0], urdf_vec[2]
+    c, s = math.cos(pose[2]), math.sin(pose[2])
+    return (c * bx - s * by, s * bx + c * by, bz)
+
+
+def evaluate_3d_clash_geometry(
+    atk_pose: tuple[float, float, float],
+    atk_qr_prev,
+    atk_qr_now,
+    dfn_pose: tuple[float, float, float],
+    dfn_ql_now,
+    dfn_qr_now,
+    *,
+    blade_len_m: float = 0.48,
+    shield_r_m: float = 0.185,
+    shield_half_thick_m: float = 0.065,
+    blade_clash_r_m: float = 0.080,
+) -> tuple[str, float, float]:
+    """基于双车实测位姿与 12 轴实测关节角的真 3D 空间扫掠碰撞裁判：
+    返回 (verdict, min_shield_dist_m, min_target_margin_m)
+    verdict ∈ {"shield_parry", "blade_clash", "clean_hit", "miss"}
+    """
+    wl_u, dl_u = arm_wrist_pose_fk("left", dfn_ql_now)
+    wl = _urdf_to_world_pt(dfn_pose, wl_u)
+    dl = _urdf_to_world_vec(dfn_pose, dl_u)
+    dn_norm = max(1e-6, math.sqrt(dl[0] ** 2 + dl[1] ** 2 + dl[2] ** 2))
+    disk_n = (dl[0] / dn_norm, dl[1] / dn_norm, dl[2] / dn_norm)
+    disk_c = (wl[0] + 0.04 * disk_n[0], wl[1] + 0.04 * disk_n[1], wl[2] - 0.06)
+
+    wd_u, dd_u = arm_wrist_pose_fk("right", dfn_qr_now)
+    sd0 = _urdf_to_world_pt(dfn_pose, wd_u)
+    dd = _urdf_to_world_vec(dfn_pose, dd_u)
+    sd1 = (sd0[0] + blade_len_m * dd[0], sd0[1] + blade_len_m * dd[1], sd0[2] + blade_len_m * dd[2])
+
+    dc, ds = math.cos(dfn_pose[2]), math.sin(dfn_pose[2])
+    dlx, dly = -ds, dc
+    chest_xy = (dfn_pose[0] + 0.22 * dc, dfn_pose[1] + 0.22 * ds)
+    r_shoulder_xy = (dfn_pose[0] + 0.24 * dc - 0.16 * dlx, dfn_pose[1] + 0.24 * ds - 0.16 * dly)
+
+    q0 = atk_qr_prev if (atk_qr_prev is not None and len(atk_qr_prev) >= 6) else atk_qr_now
+    parried = False
+    blade_clash = False
+    hit_target = False
+    min_sh_d = 99.0
+    min_tgt_margin = 99.0
+
+    for k in range(5):
+        a = k / 4.0
+        q = tuple((1.0 - a) * float(s) + a * float(e) for s, e in zip(q0[:6], atk_qr_now[:6]))
+        wa_u, da_u = arm_wrist_pose_fk("right", q)
+        sa0 = _urdf_to_world_pt(atk_pose, wa_u)
+        da = _urdf_to_world_vec(atk_pose, da_u)
+        sa1 = (sa0[0] + blade_len_m * da[0], sa0[1] + blade_len_m * da[1], sa0[2] + blade_len_m * da[2])
+
+        for j in range(9):
+            u = 0.20 + 0.80 * (j / 8.0)
+            bx = sa0[0] + u * (sa1[0] - sa0[0])
+            by = sa0[1] + u * (sa1[1] - sa0[1])
+            bz = sa0[2] + u * (sa1[2] - sa0[2])
+
+            px, py, pz = bx - disk_c[0], by - disk_c[1], bz - disk_c[2]
+            dn = px * disk_n[0] + py * disk_n[1] + pz * disk_n[2]
+            tx, ty, tz = px - dn * disk_n[0], py - dn * disk_n[1], pz - dn * disk_n[2]
+            rp = math.sqrt(tx * tx + ty * ty + tz * tz)
+            min_sh_d = min(min_sh_d, math.hypot(rp, dn))
+            if abs(dn) <= shield_half_thick_m and rp <= shield_r_m:
+                parried = True
+
+            for v in (0.25, 0.50, 0.75, 1.0):
+                dbx = sd0[0] + v * (sd1[0] - sd0[0])
+                dby = sd0[1] + v * (sd1[1] - sd0[1])
+                dbz = sd0[2] + v * (sd1[2] - sd0[2])
+                if math.sqrt((bx - dbx) ** 2 + (by - dby) ** 2 + (bz - dbz) ** 2) <= blade_clash_r_m:
+                    blade_clash = True
+
+            if u >= 0.45 and (0.38 <= bz <= 1.12):
+                d_ch = math.hypot(bx - chest_xy[0], by - chest_xy[1]) - 0.265
+                d_rs = math.hypot(bx - r_shoulder_xy[0], by - r_shoulder_xy[1]) - 0.205
+                margin = min(d_ch, d_rs)
+                min_tgt_margin = min(min_tgt_margin, margin)
+                if margin <= 0.0:
+                    hit_target = True
+
+    if parried:
+        return "shield_parry", min_sh_d, min_tgt_margin
+    if blade_clash and not hit_target:
+        return "blade_clash", min_sh_d, min_tgt_margin
+    if hit_target:
+        return "clean_hit", min_sh_d, min_tgt_margin
+    if blade_clash:
+        return "blade_clash", min_sh_d, min_tgt_margin
+    return "miss", min_sh_d, min_tgt_margin
+
+
 def _arm_goal(joint_names, positions, duration_s, *, start_positions=None, curve_steps: int = 5):
     """构造平滑余弦 S 曲线多路点机械臂轨迹，降低启停电流尖峰同时提升中段挥剑爆发力。"""
     goal = FollowJointTrajectory.Goal()
@@ -289,20 +390,20 @@ def _body_vel_to_goal(pose, goal_xy, target_yaw, max_speed, max_yaw):
     yaw_err = _wrap_angle(target_yaw - pose[2])
     vx = vy = 0.0
     if dist > 0.02:
-        speed = min(max_speed, max(0.05, 1.15 * dist))
+        speed = min(max_speed, max(0.06, 1.65 * dist))
         scale = speed / dist
         c, s = math.cos(pose[2]), math.sin(pose[2])
         vx = (c * dx + s * dy) * scale
         vy = (-s * dx + c * dy) * scale
     wz = 0.0
     if abs(yaw_err) > 0.025:
-        wz = max(-max_yaw, min(max_yaw, 1.55 * yaw_err))
+        wz = max(-max_yaw, min(max_yaw, 2.65 * yaw_err))
     return BodyVelocity(vx, vy, wz)
 
 
 def _ramp_velocity(
     prev: BodyVelocity, target: BodyVelocity, dt: float,
-    *, max_accel: float = 0.40, max_yaw_accel: float = 1.65,
+    *, max_accel: float = 0.85, max_yaw_accel: float = 4.20,
 ) -> BodyVelocity:
     """平滑限制底盘线/角加速度，消除急换向瞬时反向电流尖峰（不影响急停直通零速）。"""
     dvx = target.x_m_s - prev.x_m_s
