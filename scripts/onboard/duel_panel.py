@@ -490,7 +490,7 @@ def round_rect_points(x1: float, y1: float, x2: float, y2: float, r: float) -> l
 
 
 class DuelPanelApp:
-    def __init__(self, root: tk.Tk, cfg: dict[str, str], demo_mode: str | None = None):
+    def __init__(self, root: tk.Tk, cfg: dict[str, str], demo_mode: str | None = None, fullscreen: bool = False):
         self.root = root
         self.cfg = cfg
         self.demo_mode = demo_mode
@@ -508,7 +508,7 @@ class DuelPanelApp:
         self.busy_stack = False
         self.arms_enabled = True
         self.auto_loop_enabled = False
-        self.fullscreen = False
+        self.fullscreen = bool(fullscreen)
         self.local_event = "正在连接本机端侧博弈引擎..."
         self.local_event_until = 0.0
 
@@ -557,6 +557,13 @@ class DuelPanelApp:
         root.bind("<Escape>", lambda _e: self.on_estop())
         root.bind("<space>", lambda _e: self.on_estop())
         root.bind("<F11>", lambda _e: self.on_toggle_fullscreen())
+
+        if self.fullscreen:
+            try:
+                root.attributes("-fullscreen", True)
+            except Exception:
+                pass
+            root.after(250, lambda: self.fullscreen and root.attributes("-fullscreen", True))
 
         self._redraw()
         self._animate()
@@ -1607,6 +1614,7 @@ def main():
     parser = argparse.ArgumentParser(description="AlohaMini 端侧击剑博弈触屏面板")
     parser.add_argument("--demo", choices=["idle", "fighting", "countdown", "estop", "offline"], default=None)
     parser.add_argument("--role", choices=["sword_a", "shield_b"], default=None)
+    parser.add_argument("--fullscreen", action="store_true", help="启动时直接全屏显示")
     args = parser.parse_args()
 
     cfg = load_config()
@@ -1618,7 +1626,8 @@ def main():
         cfg["ROLE_NAME"] = "B 车·右手剑"
 
     root = tk.Tk()
-    DuelPanelApp(root, cfg, demo_mode=args.demo)
+    fullscreen = args.fullscreen or (os.environ.get("PANEL_FULLSCREEN", "0") == "1")
+    DuelPanelApp(root, cfg, demo_mode=args.demo, fullscreen=fullscreen)
     root.mainloop()
 
 
