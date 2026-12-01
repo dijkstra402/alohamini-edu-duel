@@ -157,10 +157,9 @@ SA_COMBOS: dict[str, list[tuple[float, str, str, float, float, str, bool]]] = {
     ],
     # 新增 8 套高观赏性剑盾绝学连招（3~4 拍连贯大动作 + 蛇形横移 + 1.04m 安全接触距）
     "infinity_flourish": [
-        (0.40, "SKY_FLOURISH_L", "SHIELD_SKY_RAISE", 1.22, -0.14, "左翼扬剑画虹！", False),
-        (0.40, "SKY_FLOURISH_R", "SHIELD_PARRY_SWEEP", 1.14, +0.16, "右翼旋腕画∞剑花！", False),
-        (0.36, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "剑花敛锋闪电直刺！", True),
-        (0.38, "SWEEP_LEFT", "SHIELD_WIDE", 1.04, -0.10, "贴身横扫追斩！", True),
+        (0.44, "SKY_FLOURISH_L", "SHIELD_FORTRESS", 1.18, -0.14, "高举蓄势待发！", False),
+        (0.42, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "破空重劈直击！", True),
+        (0.40, "SWEEP_LEFT", "SHIELD_WIDE", 1.04, -0.10, "贴身横扫追斩！", True),
     ],
     "dragon_ascent": [
         (0.42, "LOW_PREP", "SHIELD_FORTRESS", 1.20, -0.14, "重盾压阵伏身蓄力！", False),
@@ -184,10 +183,9 @@ SA_COMBOS: dict[str, list[tuple[float, str, str, float, float, str, bool]]] = {
         (0.38, "FINISHER_CLEAVE", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "破防瞬间雷霆重斩！", True),
     ],
     "twister_waltz": [
-        (0.40, "DOUBLE_SPIN_A", "SHIELD_TAUNT", 1.20, +0.22, "左旋身双剑花舞！", False),
-        (0.40, "DOUBLE_SPIN_B", "SHIELD_PARRY_SWEEP", 1.12, -0.22, "右跨步反手旋剑！", False),
-        (0.38, "SWEEP_RIGHT", "SHIELD_WIDE", 1.04, +0.12, "弧线圆月斩腰！", True),
-        (0.38, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 1.04, -0.04, "回挑收剑点杀！", True),
+        (0.44, "BACKHAND_COIL", "SHIELD_FORTRESS", 1.18, +0.18, "右展剑跨步蓄势！", False),
+        (0.40, "SWEEP_RIGHT", "SHIELD_WIDE", 1.04, -0.14, "弧线圆月斩腰！", True),
+        (0.40, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "回挑收剑点杀！", True),
     ],
     "imperial_finisher": [
         (0.46, "FINISHER_APEX", "SHIELD_SKY_RAISE", 1.24, -0.16, "剑盾齐举高空蓄威！", False),
@@ -286,7 +284,7 @@ class ArmImpactDetector:
         spike_thresh: float = 165.0,
         cur_thresh: float = 45.0,
         cooldown_s: float = 0.65,
-        wrist_cur_a: float = 1.20,
+        wrist_cur_a: float = 1.45,
         arm_cur_a: float = 1.75,
         recoil_cooldown_s: float = 0.15,
     ):
@@ -1548,7 +1546,7 @@ class OnboardDuelEngine(Node):
         r_dur = dur
         if SWORD_HAND.get(self.robot_id, "right") != "left" and r_start is not None and len(r_start) >= 4:
             wf_delta = abs(float(right_t[3]) - float(r_start[3]))
-            r_dur = max(dur, 0.24 + 0.16 * wf_delta)
+            r_dur = max(dur, 0.22 + 0.11 * wf_delta)
         self.impact_det.notify_arm_command(now)
         with self.lock:
             self._arm_target_r = tuple(float(v) for v in right_t)
@@ -2799,11 +2797,13 @@ class OnboardDuelEngine(Node):
             sword_hit_now = (now - self.last_impact_at) < 0.35 and self.last_impact_kind in ("sword_hit", "sword_recoil")
             vis_hit = self._vision_fresh(now) and self.vision_contact
             step_elapsed = now - self._agent_combo_step_since
+            arm_need = max(0.0, self._arm_target_due_at - self._agent_combo_step_since)
+            eff_step_dur = max(step_dur, arm_need + 0.04)
             early_done = (
                 (sword_hit_now and step_elapsed >= 0.22)
                 or ((shield_hit_now or (vis_hit and dist <= 1.15)) and step_elapsed >= 0.34)
             )
-            if early_done or (step_elapsed >= step_dur):
+            if early_done or (step_elapsed >= eff_step_dur):
                 if (self._agent_combo_idx + 1 < len(steps)) and not shield_hit_now:
                     self._agent_combo_idx += 1
                     self._agent_combo_step_since = now
@@ -2964,17 +2964,10 @@ class OnboardDuelEngine(Node):
         else:  # orbit
             fw = self._agent_footwork
             if now >= self._react_until:
-                if fw == "bait_pause":
-                    if int(now / 0.55) % 2 == 0:
-                        self._set_arms("DOUBLE_SPIN_A", "SHIELD_OPEN_BAIT", 0.50)
-                    else:
-                        self._set_arms("DOUBLE_SPIN_B", "SHIELD_TAUNT", 0.50)
-                elif fw == "press_stalk":
-                    self._set_arms("FENCING_EN_GARDE", "SHIELD_FORTRESS", 0.48)
-                elif fw == "angle_step":
-                    self._set_arms("SKY_FLOURISH_R", "SHIELD_PARRY_SWEEP", 0.50)
+                if fw == "press_stalk":
+                    self._set_arms("FENCING_EN_GARDE", "SHIELD_FORTRESS", 0.50)
                 else:
-                    self._set_arms("HIGH_READY" if self.robot_id == B else "GUARD", pref_guard, 0.48)
+                    self._set_arms("HIGH_READY" if self.robot_id == B else "GUARD", pref_guard, 0.50)
             if fw == "bait_pause":
                 if dist > 1.34:
                     raw_goal = (peer_pose_xy[0] - 1.20 * ux, peer_pose_xy[1] - 1.20 * uy)
