@@ -893,8 +893,12 @@ class DuelPanelApp:
                     elif combo_now in self._showcase_zh and (combo_now != self._prev_combo or (ev != self._prev_event and "绝学【" in ev)):
                         self._trigger_flash("#e879f9", f"✨ 绝学 · {self._showcase_zh[combo_now]}！", 0.58, "clash")
 
-                if (1.0 < batt_v < 10.8) or (ev != self._prev_event and "电量偏低" in ev):
-                    self.sfx.play_voice("v_low_bat", cooldown_s=45.0)
+                if 1.0 < batt_v < 10.55:
+                    self._low_batt_ticks = getattr(self, "_low_batt_ticks", 0) + 1
+                else:
+                    self._low_batt_ticks = 0
+                if self._low_batt_ticks >= 6 or (ev != self._prev_event and "电量偏低" in ev):
+                    self.sfx.play_voice("v_low_bat", cooldown_s=60.0)
 
             self._prev_phase = phase
             self._prev_scores = (sa, sb)

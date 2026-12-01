@@ -365,8 +365,8 @@ def _arm_goal(joint_names, positions, duration_s, *, start_positions=None, curve
                 time_from_start=Duration(sec=sec, nanosec=nsec),
             )
         ]
-    goal.path_tolerance = [JointTolerance(name=jn, position=0.85) for jn in joint_names]
-    goal.goal_tolerance = [JointTolerance(name=jn, position=0.25) for jn in joint_names]
+    goal.path_tolerance = [JointTolerance(name=jn, position=2.25) for jn in joint_names]
+    goal.goal_tolerance = [JointTolerance(name=jn, position=0.42) for jn in joint_names]
     goal.goal_time_tolerance = Duration(sec=1, nanosec=500_000_000)
     return goal
 
