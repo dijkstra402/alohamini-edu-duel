@@ -2,7 +2,7 @@
 # AlohaMini 树莓派端侧控制栈一键自愈启动脚本（零 PC 依赖）
 set -euo pipefail
 
-ONBOARD_DIR="${ONBOARD_DIR:-/home/pi5/alohamini-duel-onboard}"
+ONBOARD_DIR="${ONBOARD_DIR:-$HOME/alohamini-duel-onboard}"
 # shellcheck source=/dev/null
 source "$ONBOARD_DIR/config.env"
 
@@ -45,7 +45,8 @@ if [ "$ENABLE_VISION" = "1" ] && [ -f "$ONBOARD_DIR/duel_vision.py" ]; then
     sleep 0.2
   done
   if [ -e "$VISION_DEV" ]; then
-    HOST_PY="/home/pi5/miniconda3/envs/alohamini_host/bin/python"
+    HOST_PY="${HOST_PY:-$HOME/miniconda3/envs/alohamini_host/bin/python}"
+    [ -x "$HOST_PY" ] || HOST_PY="/home/pi5/miniconda3/envs/alohamini_host/bin/python"
     [ -x "$HOST_PY" ] || HOST_PY="python3"
     log "启动前置视觉副进程 ($VISION_DEV -> 127.0.0.1:${VISION_UDP_PORT})..."
     setsid nice -n 12 "$HOST_PY" "$ONBOARD_DIR/duel_vision.py" \
@@ -142,7 +143,7 @@ else
     PEER_IP=$([ "$ROBOT_ID" = "sword_a" ] && echo "10.42.0.2" || echo "10.42.0.1")
     LINK_TIMEOUT="${LINK_TIMEOUT:-0.95}"
   elif [[ "$LOCAL_WLAN_IP" == 192.168.3.* ]]; then
-    PEER_IP=$([ "$ROBOT_ID" = "sword_a" ] && echo "192.168.3.60" || echo "192.168.3.63")
+    PEER_IP=$([ "$ROBOT_ID" = "sword_a" ] && echo "192.168.3.141" || echo "192.168.3.63")
     LINK_TIMEOUT="${LINK_TIMEOUT:-1.10}"
   else
     PEER_IP="${DEFAULT_PEER_IP}"

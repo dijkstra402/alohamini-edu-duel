@@ -2,21 +2,22 @@
 # AlohaMini Host 轻量自愈守护进程：每次启动前自动轻柔回位超限夹爪；偶发 USB 重置退出后 1.5s 自动拉起
 set -u
 
-ONBOARD_DIR="${ONBOARD_DIR:-/home/pi5/alohamini-duel-onboard}"
+HOST_HOME="${HOST_HOME:-$HOME}"
+ONBOARD_DIR="${ONBOARD_DIR:-$HOST_HOME/alohamini-duel-onboard}"
 # shellcheck source=/dev/null
 source "$ONBOARD_DIR/config.env"
 
-LOG_FILE="/home/pi5/alohamini-host-${ROLE_SHORT}.log"
-HOST_PY="/home/pi5/miniconda3/envs/alohamini_host/bin/python"
-HOST_BIN="/home/pi5/miniconda3/envs/alohamini_host/bin/alohamini"
-CAL_FILE="/home/pi5/Alohamini_workspace/calibration/robots/AlohaMiniRobot.json"
+LOG_FILE="$HOST_HOME/alohamini-host-${ROLE_SHORT}.log"
+HOST_PY="$HOST_HOME/miniconda3/envs/alohamini_host/bin/python"
+HOST_BIN="$HOST_HOME/miniconda3/envs/alohamini_host/bin/alohamini"
+CAL_FILE="$HOST_HOME/Alohamini_workspace/calibration/robots/AlohaMiniRobot.json"
 
 precheck_grippers() {
-  "$HOST_PY" - << 'PY' >>"$LOG_FILE" 2>&1 || true
-import json, time
+  CAL_FILE="$CAL_FILE" "$HOST_PY" - << 'PY' >>"$LOG_FILE" 2>&1 || true
+import json, os, time
 try:
     import scservo_sdk as scs
-    cal = json.load(open("/home/pi5/Alohamini_workspace/calibration/robots/AlohaMiniRobot.json"))
+    cal = json.load(open(os.environ["CAL_FILE"]))
     for side, dev in (("left", "/dev/am_arm_follower_left"), ("right", "/dev/am_arm_follower_right")):
         g = cal.get(side, {}).get("motors", {}).get(f"arm_{side}_gripper") or cal.get(f"arm_{side}_gripper")
         if not g:
