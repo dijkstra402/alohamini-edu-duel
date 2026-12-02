@@ -516,7 +516,8 @@ class VisionTracker:
                 blade_threat = "LOW"
             else:
                 blade_threat = "CENTER"
-            threat_active = opp_sword["area"] >= 0.002 or math.hypot(self._ema_vx, self._ema_vy) >= 0.45
+            sw_speed = math.hypot(self._ema_vx, self._ema_vy)
+            threat_active = sw_speed >= 0.42 or (opp_sword["area"] >= 0.022 and sw_speed >= 0.20)
         elif det_motion["ok"]:
             used_motion = True
             mcx, mcy = det_motion["cx"], det_motion["cy"]
@@ -528,7 +529,7 @@ class VisionTracker:
                 blade_threat = "RIGHT"
             else:
                 blade_threat = "CENTER"
-            threat_active = det_motion["area"] >= 0.008
+            threat_active = det_motion["area"] >= 0.016
         else:
             blade_threat = "NONE"
             threat_active = False
@@ -547,11 +548,16 @@ class VisionTracker:
                 open_side = "CENTER"
 
         visual_contact = False
-        if own_sword["ok"] and own_sword["bbox"] is not None:
-            if det_shield["ok"] and det_shield["bbox"] is not None:
-                visual_contact = _boxes_intersect(own_sword["bbox"], det_shield["bbox"], pad=18)
-            if not visual_contact and opp_sword["ok"] and opp_sword["bbox"] is not None:
-                visual_contact = _boxes_intersect(own_sword["bbox"], opp_sword["bbox"], pad=18)
+        sw_moving = math.hypot(self._ema_vx, self._ema_vy) >= 0.18 or det_motion["area"] >= 0.010
+        if own_sword["ok"] and own_sword["bbox"] is not None and own_sword["area"] >= 0.004:
+            if det_shield["ok"] and det_shield["bbox"] is not None and det_shield["area"] >= 0.022:
+                visual_contact = _boxes_intersect(own_sword["bbox"], det_shield["bbox"], pad=-2) and (
+                    sw_moving or det_shield["area"] >= 0.055
+                )
+            if not visual_contact and opp_sword["ok"] and opp_sword["bbox"] is not None and opp_sword["area"] >= 0.008:
+                visual_contact = _boxes_intersect(own_sword["bbox"], opp_sword["bbox"], pad=-2) and (
+                    sw_moving or opp_sword["area"] >= 0.028
+                )
 
         self._fps_frames += 1
         fps_dt = t - self._last_fps_at
