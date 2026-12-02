@@ -17,8 +17,10 @@ import json
 import math
 import random
 import socket
+import statistics
 import threading
 import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -91,7 +93,10 @@ from .live_match import (
 from .status import scan_has_valid_ranges
 
 A, B = ROBOT_IDS
-PEER_STALE_S = 3.5
+PEER_STALE_S = 4.2
+PEER_PAUSE_S = 1.8
+PEER_ESTOP_S = 8.5
+BRIDGE_FAULT_ESTOP_S = 8.5
 COUNTDOWN_S = 3.0
 RAISING_CEREMONY_S = 3.60
 CELEBRATING_CEREMONY_S = 5.40
@@ -287,9 +292,9 @@ class ArmImpactDetector:
         spike_thresh: float = 165.0,
         cur_thresh: float = 45.0,
         cooldown_s: float = 0.65,
-        wrist_cur_a: float = 1.60,
-        arm_cur_a: float = 2.10,
-        recoil_cooldown_s: float = 0.25,
+        wrist_cur_a: float = 1.45,
+        arm_cur_a: float = 1.75,
+        recoil_cooldown_s: float = 0.15,
     ):
         self.spike_thresh = float(spike_thresh)
         self.cur_thresh = float(cur_thresh)
@@ -945,6 +950,10 @@ class OnboardDuelEngine(Node):
         self._raw_intrusion_frames: int = 0
         self._fit_low_since: float = -math.inf
         self._volt_low_since: float = -math.inf
+        self._al_volt_low_since: float = -math.inf
+        self._bridge_fault_since: float = -math.inf
+        self._volt_hist: deque[float] = deque(maxlen=5)
+        self._temp_hist: deque[float] = deque(maxlen=5)
         self._opp_lost_since: float = -math.inf
         self.safety_guard: str = "6层硬安全护盾就绪"
         self.peer_opp_ok = False
@@ -1273,7 +1282,10 @@ class OnboardDuelEngine(Node):
                 with self.lock:
                     self.bridge_level = lvl
                     self.bridge_msg = s.message
-                    self.actuator_enabled = vals.get("command_enabled") == "true"
+                    cmd_en = vals.get("command_enabled") == "true"
+                    self.actuator_enabled = cmd_en
+                    if not cmd_en:
+                        self._last_arms = (None, None)
                     self.stop_pending = vals.get("stop_pending") == "true"
                     self.bridge_fault = fault
                     self.host_idle = vals.get("host_control_idle") == "true"
@@ -1353,19 +1365,21 @@ class OnboardDuelEngine(Node):
                 volts = [
                     m.get("voltage_raw", 0) / 10.0
                     for m in motors.values()
-                    if isinstance(m, dict) and m.get("voltage_raw", 0) > 10
+                    if isinstance(m, dict) and 80 <= m.get("voltage_raw", 0) <= 140
                 ]
                 temps = [
                     float(m.get("temperature_raw", 0) or 0)
                     for m in motors.values()
-                    if isinstance(m, dict) and 5 <= float(m.get("temperature_raw", 0) or 0) <= 120
+                    if isinstance(m, dict) and 10 <= float(m.get("temperature_raw", 0) or 0) <= 95
                 ]
                 if volts or temps:
                     with self.lock:
                         if volts:
-                            self.battery_v = round(min(volts), 1)
+                            self._volt_hist.append(min(volts))
+                            self.battery_v = round(float(statistics.median(self._volt_hist)), 1)
                         if temps:
-                            self.max_temp_c = round(max(temps), 1)
+                            self._temp_hist.append(max(temps))
+                            self.max_temp_c = round(float(statistics.median(self._temp_hist)), 1)
         except Exception:
             pass
 
@@ -1544,14 +1558,18 @@ class OnboardDuelEngine(Node):
         self._last_arms = (sword_pose, shield_pose)
         now = time.monotonic()
         dur = max(0.18, float(duration_s))
+        r_start = self._arm_start_snapshot(RIGHT_ARM_JOINTS)
+        l_start = self._arm_start_snapshot(LEFT_ARM_JOINTS)
+        r_dur = dur
+        if SWORD_HAND.get(self.robot_id, "right") != "left" and r_start is not None and len(r_start) >= 4:
+            wf_delta = abs(float(right_t[3]) - float(r_start[3]))
+            r_dur = max(dur, 0.22 + 0.11 * wf_delta)
         self.impact_det.notify_arm_command(now)
         with self.lock:
             self._arm_target_r = tuple(float(v) for v in right_t)
             self._arm_target_l = tuple(float(v) for v in left_t)
-            self._arm_target_due_at = now + dur
-        r_start = self._arm_start_snapshot(RIGHT_ARM_JOINTS)
-        l_start = self._arm_start_snapshot(LEFT_ARM_JOINTS)
-        self.right_arm.send_goal_async(_arm_goal(RIGHT_ARM_JOINTS, right_t, dur, start_positions=r_start))
+            self._arm_target_due_at = now + max(r_dur, dur)
+        self.right_arm.send_goal_async(_arm_goal(RIGHT_ARM_JOINTS, right_t, r_dur, start_positions=r_start))
         self.left_arm.send_goal_async(_arm_goal(LEFT_ARM_JOINTS, left_t, dur, start_positions=l_start))
         self.arm_commands += 1
 
@@ -1673,11 +1691,19 @@ class OnboardDuelEngine(Node):
                         self._last_sa_stop_id = ev_id
                         self._on_peer_sa_stop(str(msg.get("kind", "estop")), str(msg.get("reason", "对端停止")))
                 elif mtype == "estop" and self.phase in ("COUNTDOWN", "ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
-                    self._enter_estop(f"收到 {self.peer_id} 联动急停信号", broadcast_peer=False)
+                    self._enter_estop(
+                        f"收到 {self.peer_id} 联动急停信号",
+                        broadcast_peer=False,
+                        keep_auto_loop=bool(msg.get("keep_al", False)),
+                    )
                 continue
             self.peer_rx_at = now
             if mtype == "estop":
-                self._enter_estop(f"收到 {self.peer_id} 广播急停信号", broadcast_peer=False)
+                self._enter_estop(
+                    f"收到 {self.peer_id} 广播急停信号",
+                    broadcast_peer=False,
+                    keep_auto_loop=bool(msg.get("keep_al", False)),
+                )
             elif mtype == "auto_loop":
                 self._apply_auto_loop_flag(bool(msg.get("enabled", False)), now)
             elif mtype == "remote_start":
@@ -2130,7 +2156,7 @@ class OnboardDuelEngine(Node):
                 self.last_event = "已锁定对手并就绪，等待对方点击「开始博弈」..."
             return {"ok": True, "message": "本机已锁定对手并就绪"}
         with self.lock:
-            if self.bridge_level != 0 or self.bridge_fault:
+            if self.bridge_level > 1 or self.bridge_fault:
                 return {"ok": False, "message": f"本机桥接未就绪: {self.bridge_msg}"}
             if self.phase in ("ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
                 return {"ok": True, "message": "已在博弈中"}
@@ -2195,7 +2221,7 @@ class OnboardDuelEngine(Node):
         with self.lock:
             if self.phase in ("COUNTDOWN", "ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
                 return {"ok": True, "message": "双车已在博弈流程中"}
-            if self.bridge_level != 0 or self.bridge_fault:
+            if self.bridge_level > 1 or self.bridge_fault:
                 return {"ok": False, "message": f"本机桥接未就绪: {self.bridge_msg}"}
             if not self.duel_online:
                 return {"ok": False, "message": "本机底盘里程计/定位未在线"}
@@ -2240,23 +2266,30 @@ class OnboardDuelEngine(Node):
             self.arms_enabled = bool(enabled)
         return {"ok": True, "arms_enabled": self.arms_enabled}
 
-    def _enter_estop(self, reason: str, *, broadcast_peer: bool):
+    def _enter_estop(self, reason: str, *, broadcast_peer: bool, keep_auto_loop: bool = False):
         self._local_disable_now()
         with self.lock:
             self.local_ready = False
-            self.auto_loop_enabled = False
-            self._auto_loop_next_at = 0.0
-            self._auto_loop_launch = False
-            self._auto_loop_wait_reason = ""
-            self._peer_auto_loop_rem_s = 0.0
+            if keep_auto_loop and self.auto_loop_enabled:
+                self._auto_loop_next_at = 0.0
+                self._auto_loop_launch = False
+                self._auto_loop_wait_reason = f"故障恢复等待: {reason}"
+                self._peer_auto_loop_rem_s = 0.0
+            else:
+                self.auto_loop_enabled = False
+                self._auto_loop_next_at = 0.0
+                self._auto_loop_launch = False
+                self._auto_loop_wait_reason = ""
+                self._peer_auto_loop_rem_s = 0.0
             self.phase = "ESTOP"
+            self.phase_since = time.monotonic()
             self.last_event = f"【急停】{reason}"
             self.error_msg = reason
             self._last_arms = (None, None)
         if broadcast_peer:
             if self.standalone:
                 self._broadcast_sa_stop("estop", reason)
-            pkt = {"t": "estop", "rid": self.robot_id, "reason": reason}
+            pkt = {"t": "estop", "rid": self.robot_id, "reason": reason, "keep_al": bool(keep_auto_loop)}
             for _ in range(10):
                 self._udp_send(pkt, broadcast=True)
 
@@ -2473,7 +2506,12 @@ class OnboardDuelEngine(Node):
         mid = int(m.get("match_id", 0))
         active_phases = ("COUNTDOWN", "ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING")
         if self.phase == "ESTOP" and mid <= self.match_id:
-            return
+            if m_phase == "FINISHED" and bool(m.get("al", False)) and not self.bridge_fault and self.duel_online:
+                self.phase = "FINISHED"
+                self.phase_since = now
+                self.error_msg = ""
+            else:
+                return
         # 绝不用旧局非战斗态（IDLE/FINISHED/ESTOP/READY_WAIT）覆盖 B 车本机正在准备/重定位的状态
         if mid <= self.match_id and m_phase not in active_phases and self.phase not in active_phases:
             return
@@ -3210,10 +3248,25 @@ class OnboardDuelEngine(Node):
         # ---------- Layer 3: 全程实时硬安全看门狗 ----------
         if self.phase in ("ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
             if self.bridge_fault:
-                self._enter_estop(f"{self.robot_id} 桥接故障: {self.bridge_fault}", broadcast_peer=True)
+                if self._bridge_fault_since < 0:
+                    self._bridge_fault_since = now
+                if now - self._bridge_fault_since > BRIDGE_FAULT_ESTOP_S:
+                    self._bridge_fault_since = -math.inf
+                    self._enter_estop(
+                        f"{self.robot_id} 桥接故障: {self.bridge_fault}",
+                        broadcast_peer=True,
+                        keep_auto_loop=True,
+                    )
+                    return
+                self._agent_striking = False
+                self.smoothed_vel = STOP
+                self._send_vel(STOP)
+                self._last_arms = (None, None)
+                self.safety_guard = "硬件桥接瞬断自愈中·底盘刹停"
                 return
+            self._bridge_fault_since = -math.inf
             if now - self.scan_rx_at > SA_SCAN_ESTOP_S:
-                self._enter_estop(f"激光雷达数据中断(>{SA_SCAN_ESTOP_S:.1f}s)，安全急停", broadcast_peer=True)
+                self._enter_estop(f"激光雷达数据中断(>{SA_SCAN_ESTOP_S:.1f}s)，安全急停", broadcast_peer=True, keep_auto_loop=True)
                 return
             if now - self.scan_rx_at > SA_SCAN_TIMEOUT_S:
                 self._agent_striking = False
@@ -3222,11 +3275,11 @@ class OnboardDuelEngine(Node):
                 self.safety_guard = "雷达闪断重连中·底盘刹停保护"
                 return
             if now - self.status_rx_at > SA_POSE_TIMEOUT_S:
-                self._enter_estop(f"定位/里程计超时(>{SA_POSE_TIMEOUT_S:.2f}s)，安全急停", broadcast_peer=True)
+                self._enter_estop(f"定位/里程计超时(>{SA_POSE_TIMEOUT_S:.2f}s)，安全急停", broadcast_peer=True, keep_auto_loop=True)
                 return
             # 360° 原始激光紧急贴身入侵保护（防人手/人腿/贴死碰撞）
             if self.phase == "FIGHTING" and self._raw_intrusion_frames >= 2:
-                self._enter_estop(f"激光检测到贴身障碍(<{SA_RAW_INTRUSION_M:.2f}m)，紧急停机", broadcast_peer=True)
+                self._enter_estop(f"激光检测到贴身障碍(<{SA_RAW_INTRUSION_M:.2f}m)，紧急停机", broadcast_peer=True, keep_auto_loop=True)
                 return
             # AMCL 围栏定位漂移保护（仅在有先验地图围栏模式下启用）
             if self.phase == "FIGHTING":
@@ -3361,17 +3414,39 @@ class OnboardDuelEngine(Node):
                 )
                 self.motion_enabled = self.actuator_enabled
 
-        # 检查本地硬件桥接故障（战斗中立即双向急停）
+        # 检查本地硬件桥接故障（短时串口/Host 重启自愈缓冲 + Wi-Fi 抖动缓冲，超时才触发保留自动循环的急停）
         if self.phase in ("ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
             if self.bridge_fault:
-                self._enter_estop(f"{self.robot_id} 桥接故障: {self.bridge_fault}", broadcast_peer=True)
+                if self._bridge_fault_since < 0:
+                    self._bridge_fault_since = now
+                if now - self._bridge_fault_since > BRIDGE_FAULT_ESTOP_S:
+                    self._bridge_fault_since = -math.inf
+                    self._enter_estop(
+                        f"{self.robot_id} 桥接故障: {self.bridge_fault}",
+                        broadcast_peer=True,
+                        keep_auto_loop=True,
+                    )
+                    return
+                self._agent_striking = False
+                self.smoothed_vel = STOP
+                self._send_vel(STOP)
+                self._last_arms = (None, None)
+                self.safety_guard = "硬件桥接瞬断自愈中·底盘刹停"
                 return
-            if now - self.peer_rx_at > PEER_STALE_S:
-                self._enter_estop("Wi-Fi 对端心跳超时，双车自动停机", broadcast_peer=True)
+            self._bridge_fault_since = -math.inf
+            peer_age = now - self.peer_rx_at
+            if peer_age > PEER_ESTOP_S:
+                self._enter_estop("Wi-Fi 对端心跳超时，双车自动停机", broadcast_peer=True, keep_auto_loop=True)
+                return
+            if peer_age > PEER_PAUSE_S:
+                self._agent_striking = False
+                self.smoothed_vel = STOP
+                self._send_vel(STOP)
+                self.safety_guard = "Wi-Fi抖动缓冲·原地刹停等待"
                 return
             if self.map_free:
                 if now - self.scan_rx_at > SA_SCAN_ESTOP_S:
-                    self._enter_estop(f"激光雷达数据中断(>{SA_SCAN_ESTOP_S:.1f}s)，安全急停", broadcast_peer=True)
+                    self._enter_estop(f"激光雷达数据中断(>{SA_SCAN_ESTOP_S:.1f}s)，安全急停", broadcast_peer=True, keep_auto_loop=True)
                     return
                 if now - self.scan_rx_at > SA_SCAN_TIMEOUT_S:
                     self._agent_striking = False
@@ -3380,10 +3455,10 @@ class OnboardDuelEngine(Node):
                     self.safety_guard = "雷达闪断重连中·底盘刹停保护"
                     return
                 if now - self.status_rx_at > SA_POSE_TIMEOUT_S:
-                    self._enter_estop(f"里程计超时(>{SA_POSE_TIMEOUT_S:.2f}s)，安全急停", broadcast_peer=True)
+                    self._enter_estop(f"里程计超时(>{SA_POSE_TIMEOUT_S:.2f}s)，安全急停", broadcast_peer=True, keep_auto_loop=True)
                     return
                 if self.phase == "FIGHTING" and self._raw_intrusion_frames >= 2:
-                    self._enter_estop(f"激光检测到贴身障碍(<{SA_RAW_INTRUSION_M:.2f}m)，紧急停机", broadcast_peer=True)
+                    self._enter_estop(f"激光检测到贴身障碍(<{SA_RAW_INTRUSION_M:.2f}m)，紧急停机", broadcast_peer=True, keep_auto_loop=True)
                     return
                 if self.phase == "FIGHTING":
                     if 0.0 < self.battery_v < SA_MIN_RUN_VOLT:
@@ -3403,7 +3478,7 @@ class OnboardDuelEngine(Node):
         # Master (A) 推动全局阶段跃迁
         if self.is_master:
             peer_ok = (now - self.peer_rx_at < PEER_STALE_S) and self.peer_bridge_ok
-            local_ok = self.bridge_level == 0 and not self.bridge_fault
+            local_ok = self.bridge_level <= 1 and not self.bridge_fault
             if (
                 self.phase == "READY_WAIT"
                 and self.local_ready
@@ -3514,7 +3589,14 @@ class OnboardDuelEngine(Node):
                 if self._auto_loop_next_at <= 0.0:
                     self._auto_loop_next_at = now + AUTO_LOOP_REST_S
                 my_v, peer_v = float(self.battery_v), float(self.peer_battery_v)
-                if (my_v > 1.0 and my_v < AUTO_LOOP_MIN_VOLT) or (peer_v > 1.0 and peer_v < AUTO_LOOP_MIN_VOLT):
+                low_v = (1.0 < my_v < AUTO_LOOP_MIN_VOLT) or (1.0 < peer_v < AUTO_LOOP_MIN_VOLT)
+                if low_v:
+                    if self._al_volt_low_since < 0:
+                        self._al_volt_low_since = now
+                else:
+                    self._al_volt_low_since = -math.inf
+                if low_v and (now - self._al_volt_low_since >= 3.0):
+                    self._al_volt_low_since = -math.inf
                     self.set_auto_loop(False)
                     self._ref_last_event = (
                         f"🔋 电量偏低（A {my_v:.1f}V / B {peer_v:.1f}V < {AUTO_LOOP_MIN_VOLT:.1f}V），自动循环已停止休眠，请换电！"
@@ -3549,6 +3631,16 @@ class OnboardDuelEngine(Node):
                             auto_loop=True,
                             event_text="🔁 自动循环：散热完成，3 秒后同步开始下一局！",
                         )
+
+            elif self.phase == "ESTOP" and self.auto_loop_enabled:
+                if (now - self.phase_since >= 4.0) and local_ok and peer_ok and self.duel_online and self.peer_duel_online:
+                    self.phase = "FINISHED"
+                    self.phase_since = now
+                    self.error_msg = ""
+                    self._auto_loop_next_at = now + 8.0
+                    self._auto_loop_wait_reason = ""
+                    self._ref_last_event = "🔁 瞬时故障已自愈，8 秒后自动恢复循环对局！"
+                    self.last_event = self._ref_last_event
 
         else:
             # Follower (B) 在各战斗阶段的完全独立本机执行
@@ -3589,7 +3681,7 @@ class OnboardDuelEngine(Node):
                 "ready": self.local_ready,
                 "armed": self.motion_enabled and self.actuator_enabled,
                 "fit": self.fit_pct,
-                "bridge_ok": self.bridge_level == 0 and not self.bridge_fault,
+                "bridge_ok": self.bridge_level <= 1 and not self.bridge_fault,
                 "online": self.duel_online,
                 "volt": self.battery_v,
                 "temp": self.max_temp_c,
@@ -3608,7 +3700,7 @@ class OnboardDuelEngine(Node):
                 "opp_d": round(self.lidar_opp_dist, 3),
                 "opp_err": round(self.lidar_opp_err_deg, 1),
             }
-            if self.is_master and self.match_id > 0:
+            if self.is_master and (self.match_id > 0 or self.auto_loop_enabled):
                 al_rem = (
                     max(0.0, round(self._auto_loop_next_at - now, 1))
                     if (self.auto_loop_enabled and self.phase == "FINISHED" and self._auto_loop_next_at > now)
@@ -3655,7 +3747,7 @@ class OnboardDuelEngine(Node):
                     "safety_guard": self.safety_guard,
                     "raw_min_r": round(self._raw_min_r, 2) if math.isfinite(self._raw_min_r) else None,
                     "pose_age_s": round(now - self.status_rx_at, 2) if math.isfinite(self.status_rx_at) else None,
-                    "bridge_ok": self.bridge_level == 0 and not self.bridge_fault,
+                    "bridge_ok": self.bridge_level <= 1 and not self.bridge_fault,
                     "bridge_msg": self.bridge_msg,
                     "peer_bridge_ok": opp_ok,
                     "battery_v": self.battery_v,
@@ -3728,7 +3820,7 @@ class OnboardDuelEngine(Node):
                 "safety_guard": self.safety_guard,
                 "duel_base_online": self.duel_online,
                 "peer_duel_online": self.peer_duel_online,
-                "bridge_ok": self.bridge_level == 0 and not self.bridge_fault,
+                "bridge_ok": self.bridge_level <= 1 and not self.bridge_fault,
                 "bridge_msg": self.bridge_msg,
                 "peer_bridge_ok": self.peer_bridge_ok,
                 "battery_v": self.battery_v,

@@ -20,6 +20,7 @@ sudo -n true 2>/dev/null || echo "$PI_PASS" | sudo -S true >/dev/null 2>&1 || tr
 
 # 1. 关闭端侧不再需要的 zenoh-bridge-ros2dds 释放内存，禁用熄屏，关闭 wlan0 省电模式，并静默同 Hub 上闲置的 UVC 摄像头以防 USB Hub 欠压重置
 pkill -x "zenoh-bridge-ros2dds" 2>/dev/null || pkill -f "[z]enoh-bridge-ros2dds" 2>/dev/null || true
+pkill -f 'ros2cli\.daemon' 2>/dev/null || true
 pkill -x "swayidle" 2>/dev/null || true
 [ -x "$ONBOARD_DIR/disable_sleep.sh" ] && bash "$ONBOARD_DIR/disable_sleep.sh" >/dev/null 2>&1 || true
 sudo /usr/sbin/iw dev wlan0 set power_save off >/dev/null 2>&1 || true
@@ -69,18 +70,22 @@ fi
 CUR_BINDS=$(sudo docker inspect --format '{{range .HostConfig.Binds}}{{.}} {{end}}' alohamini-edu-sensors 2>/dev/null || true)
 CUR_DOM=$(sudo docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' alohamini-edu-sensors 2>/dev/null | grep '^ROS_DOMAIN_ID=' | cut -d= -f2 || true)
 CUR_DDS=$(sudo docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' alohamini-edu-sensors 2>/dev/null | grep '^CYCLONEDDS_URI=' || true)
+CUR_ENV=$(sudo docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' alohamini-edu-sensors 2>/dev/null || true)
 IS_UP=$(sudo docker inspect --format '{{.State.Running}}' alohamini-edu-sensors 2>/dev/null || echo false)
-if [ "$IS_UP" != "true" ] || [ "$CUR_DOM" != "$ROS_DOMAIN_ID" ] || [[ "$CUR_DDS" != *"MaxAutoParticipantIndex>64"* ]] || [[ "$CUR_BINDS" != *"/dev:/dev"* ]]; then
+if [ "$IS_UP" != "true" ] || [ "$CUR_DOM" != "$ROS_DOMAIN_ID" ] || [[ "$CUR_DDS" != *"MaxAutoParticipantIndex>64"* ]] || [[ "$CUR_BINDS" != *"/dev:/dev"* ]] || [[ "$CUR_ENV" != *"MALLOC_ARENA_MAX=2"* ]]; then
   REAL_LIDAR=$(readlink -f /dev/lidar_c1 2>/dev/null || echo /dev/lidar_c1)
   REAL_IMU=$(readlink -f /dev/imu_usb 2>/dev/null || echo /dev/imu_usb)
   log "重建本机传感器容器 (动态 /dev 热插拔映射, domain=$ROS_DOMAIN_ID, lidar=$REAL_LIDAR, imu=$REAL_IMU)..."
   sudo docker rm -f alohamini-edu-sensors >/dev/null 2>&1 || true
   sudo docker run -d --name alohamini-edu-sensors --network host \
+    --log-opt max-size=15m --log-opt max-file=2 \
+    --memory=480m --memory-swap=600m \
     -v /dev:/dev \
     --device-cgroup-rule='c 188:* rmw' \
     --device-cgroup-rule='c 166:* rmw' \
     -e "ROS_DOMAIN_ID=${ROS_DOMAIN_ID}" -e ROS_LOCALHOST_ONLY=0 -e RMW_IMPLEMENTATION=rmw_cyclonedds_cpp \
     -e "CYCLONEDDS_URI=${CYCLONE}" \
+    -e "MALLOC_ARENA_MAX=2" \
     alohamini-edu-sensors:jazzy ros2 launch alohamini_sensors sensors.launch.py >/dev/null
   sleep 4
 fi
@@ -201,6 +206,7 @@ sudo docker run -d \
   --init \
   --name "$STACK_NAME" \
   --network host \
+  --log-opt max-size=15m --log-opt max-file=2 \
   --entrypoint /bin/bash \
   -v "$ONBOARD_DIR/base_install:/tmp/duel-colcon/install:ro" \
   -v "$ONBOARD_DIR/overlay_install:/tmp/m4-overlay/install:ro" \
@@ -211,6 +217,7 @@ sudo docker run -d \
   -e "ROS_LOCALHOST_ONLY=0" \
   -e "RMW_IMPLEMENTATION=rmw_cyclonedds_cpp" \
   -e "CYCLONEDDS_URI=${CYCLONE}" \
+  -e "MALLOC_ARENA_MAX=2" \
   -e "HOME=/tmp" \
   "$IMAGE" \
   -c "set -e

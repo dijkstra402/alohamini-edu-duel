@@ -581,6 +581,7 @@ class DuelPanelApp:
         self._prev_scores: tuple[int, int] | None = None
         self._prev_event: str = ""
         self._prev_combo: str = ""
+        self._low_batt_ticks: int = 0
         self._showcase_zh = {
             "infinity_flourish": "剑花破空",
             "dragon_ascent": "潜龙升天",
@@ -888,7 +889,11 @@ class DuelPanelApp:
                     elif combo_now in self._showcase_zh and (combo_now != self._prev_combo or (ev != self._prev_event and "绝学【" in ev)):
                         self._trigger_flash("#e879f9", f"✨ 绝学 · {self._showcase_zh[combo_now]}！", 0.65, "clash")
 
-                if (1.0 < batt_v < 10.8) or (ev != self._prev_event and "电量偏低" in ev):
+                if 1.0 < batt_v < 10.8:
+                    self._low_batt_ticks += 1
+                else:
+                    self._low_batt_ticks = 0
+                if self._low_batt_ticks >= 5 or (ev != self._prev_event and "电量偏低" in ev):
                     self.sfx.play_voice("v_low_bat", cooldown_s=45.0)
 
             self._prev_phase = phase

@@ -44,6 +44,7 @@ PY
 trap 'pkill -P $$ 2>/dev/null || true; exit 0' INT TERM
 
 while true; do
+  [ -f "$LOG_FILE" ] && [ "$(wc -c <"$LOG_FILE" 2>/dev/null || echo 0)" -gt 300000 ] && tail -c 150000 "$LOG_FILE" > "${LOG_FILE}.tmp" && mv "${LOG_FILE}.tmp" "$LOG_FILE" || true
   echo "[host-supervisor] $(date -Is) 启动/恢复 alohamini host..." >>"$LOG_FILE"
   precheck_grippers
   "$HOST_BIN" host \
