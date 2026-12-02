@@ -36,12 +36,12 @@ AGILE_YAW_SPEED = 0.82
 # 既确保温和剑盾交锋顺畅不被仲裁刹停，又保留 >=15cm 物理底盘安全净空
 AGILE_BASE_RADIUS = 0.37
 WALL_SAFE_RADIUS = 0.48
-MIN_SAFE_SEP = 1.05
-LUNGE_DIST = 1.12
-CLASH_DIST = 1.18
+MIN_SAFE_SEP = 1.00
+LUNGE_DIST = 1.06
+CLASH_DIST = 1.15
 ENGAGE_DIST = 1.24
 RETREAT_DIST = 1.34
-ORBIT_RADIUS_MAX = 1.15
+ORBIT_RADIUS_MAX = 0.78
 FEINT_1_SPAN = 0.30
 FEINT_2_SPAN = 0.36
 BLOCK_ANGLE_DEG = 20.0
@@ -72,74 +72,72 @@ LEFT_ARM_JOINTS = tuple(name.replace("right_", "left_", 1) for name in RIGHT_ARM
 # 2) 持盾左臂：收回护胸（硬腕前伸 0.35~0.38 m，双车硬间隙 >= 26 cm），wrist_yaw=+0.35~+0.55 让盾面正对对手。
 RIGHT_ARM_POSES = {
     "REST":             (+0.18, -0.25, +0.35, +1.25,  0.00,  0.00),
-    # 中立与入架：自然垂肘前探，剑尖水平微扬 (+5°~+8°) 正指对手前胸/圆盾
-    "GUARD":            (+0.12, -1.06, +1.46, +0.30,  0.00,  0.00),
-    "FENCING_EN_GARDE": (+0.08, -1.08, +1.46, +0.24, -0.04,  0.00),
-    "HIGH_READY":       (+0.08, -1.12, +1.42, -0.14,  0.00,  0.00),
-    "UNHOOK_SWORD":     (+0.42, -1.08, +1.40, +0.30, +0.18,  0.00),
-    "HIT_FLINCH":       (+0.24, -1.04, +1.48, +0.16, +0.10,  0.00),
-    # 仪式动作（仅开赛/完赛仪式使用，战斗中绝不调用）
-    "SALUTE":           (+0.10, -1.16, +1.38, -0.48, +0.06,  0.00),
-    "SALUTE_UP":        (+0.10, -1.12, +1.42, -0.48,  0.00,  0.00),
-    "SALUTE_DROP":      (+0.36, -1.12, +1.40, +0.72, +0.14,  0.00),
-    "VICTORY_HIGH_L":   (+0.06, -1.12, +1.42, -0.48, -0.14,  0.00),
-    "VICTORY_HIGH_R":   (+0.36, -1.12, +1.42, -0.48, +0.16,  0.00),
+    "GUARD":            (+0.16, -1.08, +1.45, +0.20,  0.00,  0.00),
+    "HIGH_READY":       (+0.10, -1.12, +1.42, -0.45,  0.00,  0.00),
+    "UNHOOK_SWORD":     (+0.58, -1.05, +1.35, +0.30, +0.24,  0.00),
+    "HIT_FLINCH":       (+0.38, -1.04, +1.46, -0.42, +0.20,  0.00),
+    "SALUTE":           (+0.10, -1.18, +1.36, -0.58, +0.08,  0.00),
+    "SALUTE_UP":        (+0.10, -1.10, +1.42, -0.56,  0.00,  0.00),
+    "SALUTE_DROP":      (+0.48, -1.08, +1.36, +0.92, +0.20,  0.00),
+    "VICTORY_HIGH_L":   (+0.06, -1.12, +1.42, -0.56, -0.18,  0.00),
+    "VICTORY_HIGH_R":   (+0.50, -1.12, +1.42, -0.56, +0.22,  0.00),
     "BOW_DEFEAT":       (+0.10, -0.38, +0.48, +1.35, +0.08,  0.00),
-    # 招式1：真实水平击剑突刺（收肘蓄力 -> 前臂水平直伸刺向胸盾，绝不低头砸地板）
-    "PIERCE_PREP":      (+0.12, -0.98, +1.54, +0.24,  0.00,  0.00),
-    "PIERCE_THRUST":    (+0.06, -1.30, +1.46, +0.52,  0.00,  0.00),
-    "QUICK_JAB":        (+0.06, -1.28, +1.46, +0.48,  0.00,  0.00),
-    "THRUST_LEFT":      (-0.02, -1.28, +1.48, +0.54, -0.15,  0.00),
-    "THRUST_RIGHT":     (+0.20, -1.28, +1.48, +0.54, +0.12,  0.00),
-    # 招式2：力劈华山（正前方 +28° 干净举剑 -> 平顺前劈至胸靶位 -22°）
-    "OVERHEAD_PREP":    (+0.08, -1.14, +1.40, -0.22,  0.00,  0.00),
-    "OVERHEAD_CLEAVE":  (+0.06, -1.28, +1.50, +0.62,  0.00,  0.00),
-    "FINISHER_APEX":    (+0.08, -1.14, +1.40, -0.24,  0.00,  0.00),
-    "FINISHER_CLEAVE":  (+0.06, -1.30, +1.50, +0.64,  0.00,  0.00),
-    # 招式3：胸盾高度水平横斩与斜劈（严禁大角度外撇扭臂）
-    "FEINT_LEFT":       (+0.02, -1.10, +1.46, +0.34, -0.15,  0.00),
-    "FEINT_RIGHT":      (+0.24, -1.10, +1.46, +0.34, +0.14,  0.00),
-    "SWEEP_LEFT":       (-0.02, -1.24, +1.48, +0.56, -0.18,  0.00),
-    "SWEEP_RIGHT":      (+0.26, -1.22, +1.46, +0.56, +0.14,  0.00),
-    "CROSS_SLASH_L":    (-0.02, -1.26, +1.48, +0.60, -0.18,  0.00),
-    "CROSS_SLASH_R":    (+0.26, -1.24, +1.48, +0.60, +0.14,  0.00),
-    # 招式4：中低位挑刺与连击衔接（全部保持端正前指击剑线）
-    "LOW_PREP":         (+0.14, -1.14, +1.48, +0.64, +0.08,  0.00),
-    "LOW_UPPERCUT":     (+0.04, -1.28, +1.48, +0.38, -0.10,  0.00),
-    "LOW_SWEEP":        (-0.02, -1.20, +1.48, +0.62, -0.16,  0.00),
-    "SPIN_FLOURISH":    (+0.20, -1.10, +1.44, +0.20, +0.10,  0.00),
-    "SKY_FLOURISH_L":   (+0.04, -1.12, +1.44, -0.10, -0.10,  0.00),
-    "SKY_FLOURISH_R":   (+0.20, -1.12, +1.44, -0.10, +0.12,  0.00),
-    "BACKHAND_COIL":    (+0.24, -1.08, +1.48, +0.26, +0.12,  0.00),
-    "BACKHAND_SNAP":    (-0.02, -1.26, +1.48, +0.58, -0.18,  0.00),
-    "DRAGON_RISE":      (+0.06, -1.26, +1.46, +0.32, -0.06,  0.00),
-    "TEMPEST_HIGH":     (+0.16, -1.26, +1.48, +0.58, +0.10,  0.00),
-    "TEMPEST_LOW":      (+0.00, -1.22, +1.48, +0.60, -0.16,  0.00),
-    "DOUBLE_SPIN_A":    (+0.22, -1.10, +1.46, +0.22, +0.12,  0.00),
-    "DOUBLE_SPIN_B":    (+0.04, -1.10, +1.46, +0.22, -0.12,  0.00),
+    "FEINT_LEFT":       (-0.02, -1.12, +1.48, +0.35, -0.26,  0.00),
+    "FEINT_RIGHT":      (+0.48, -1.12, +1.48, +0.35, +0.28,  0.00),
+    "SPIN_FLOURISH":    (+0.42, -1.12, +1.42, -0.40, +0.26,  0.00),
+    "QUICK_JAB":        (+0.06, -1.22, +1.46, +1.06,  0.00,  0.00),
+    "THRUST_LEFT":      (-0.02, -1.26, +1.50, +1.15, -0.22,  0.00),
+    "THRUST_RIGHT":     (+0.26, -1.26, +1.50, +1.15, +0.18,  0.00),
+    # 招式1：力劈华山（高举蓄力 wf=-0.58 -> 收敛下压前劈 wf=+1.18，防硬顶堵转）
+    "OVERHEAD_PREP":    (+0.08, -1.18, +1.38, -0.58,  0.00,  0.00),
+    "OVERHEAD_CLEAVE":  (+0.08, -1.28, +1.50, +1.18,  0.00,  0.00),
+    # 招式2：疾风直刺（立剑收肘 -> 收敛直刺 wf=+1.20）
+    "PIERCE_PREP":      (+0.12, -1.08, +1.50, +0.45,  0.00,  0.00),
+    "PIERCE_THRUST":    (+0.06, -1.28, +1.52, +1.20,  0.00,  0.00),
+    # 招式3：左右大横扫与交叉 X 斩（右半区挥砍 + 零腕滚转，防别住机身或自勾）
+    "SWEEP_LEFT":       (-0.02, -1.22, +1.48, +1.10, -0.28,  0.00),
+    "SWEEP_RIGHT":      (+0.56, -1.22, +1.48, +1.10, +0.28,  0.00),
+    "CROSS_SLASH_L":    (-0.02, -1.24, +1.50, +1.12, -0.28,  0.00),
+    "CROSS_SLASH_R":    (+0.58, -1.24, +1.50, +1.12, +0.28,  0.00),
+    # 招式4：低位撩剑上挑与扫下盘
+    "LOW_PREP":         (+0.20, -1.12, +1.46, +1.18, +0.14,  0.00),
+    "LOW_UPPERCUT":     (+0.04, -1.28, +1.52, +0.62, -0.18,  0.00),
+    "LOW_SWEEP":        (-0.02, -1.14, +1.48, +1.16, -0.28,  0.00),
+    # 招式5：高观赏性花式、反手快抽、潜龙挑斩与天穹绝杀（全零腕滚转 + 前伸远离立柱）
+    "SKY_FLOURISH_L":   (+0.04, -1.10, +1.42, -0.55, -0.20,  0.00),
+    "SKY_FLOURISH_R":   (+0.52, -1.10, +1.42, -0.55, +0.24,  0.00),
+    "FENCING_EN_GARDE": (+0.08, -1.08, +1.46, -0.35, -0.10,  0.00),
+    "BACKHAND_COIL":    (+0.56, -1.12, +1.42, -0.22, +0.28,  0.00),
+    "BACKHAND_SNAP":    (-0.02, -1.24, +1.50, +1.06, -0.28,  0.00),
+    "DRAGON_RISE":      (+0.10, -1.10, +1.42, -0.60, -0.10,  0.00),
+    "TEMPEST_HIGH":     (+0.20, -1.24, +1.48, +1.08, +0.18,  0.00),
+    "TEMPEST_LOW":      (+0.04, -1.16, +1.48, +1.16, -0.26,  0.00),
+    "FINISHER_APEX":    (+0.12, -1.10, +1.40, -0.62, +0.08,  0.00),
+    "FINISHER_CLEAVE":  (+0.08, -1.28, +1.52, +1.18,  0.00,  0.00),
+    "DOUBLE_SPIN_A":    (+0.50, -1.10, +1.44, -0.32, +0.26,  0.00),
+    "DOUBLE_SPIN_B":    (+0.06, -1.10, +1.44, -0.28, -0.22,  0.00),
 }
 LEFT_ARM_POSES = {
     "REST":                (-0.18, -0.25, +0.35, +1.25,  0.00, +1.45),
-    # 全部战斗盾姿严格保持盾面竖直护胸、正对前方对手（normal_fwd >= 0.89，严禁翻向天花板或侧撇到耳后）
-    "GUARD":               (-0.26, -1.04, +1.44, +0.16, +0.52, +1.45),
-    "SHIELD_TAUNT":        (-0.32, -1.06, +1.44, +0.14, +0.46, +1.45),
-    "SHIELD_SALUTE":       (-0.42, -1.04, +1.46, -0.06, +0.34, +1.45),
-    "SHIELD_VICTORY":      (-0.42, -1.04, +1.48, -0.18, +0.30, +1.45),
-    "SHIELD_VICTORY_R":    (-0.48, -1.04, +1.48, -0.18, +0.24, +1.45),
+    "GUARD":               (-0.26, -1.02, +1.42, +0.18, +0.52, +1.45),
+    "SHIELD_TAUNT":        (-0.58, -1.08, +1.42, +0.08, +0.20, +1.45),
+    "SHIELD_SALUTE":       (-0.50, -1.04, +1.46, -0.18, +0.25, +1.45),
+    "SHIELD_VICTORY":      (-0.46, -1.04, +1.48, -0.35, +0.20, +1.45),
+    "SHIELD_VICTORY_R":    (-0.58, -1.04, +1.48, -0.35, +0.05, +1.45),
     "SHIELD_BOW":          (-0.10, -0.35, +0.45, +1.20, +0.15, +1.45),
-    "SHIELD_COUNTER_PUSH": (-0.22, -1.22, +1.54, +0.12, +0.55, +1.45),
-    "BLOCK_LEFT":          (-0.38, -1.10, +1.48, +0.15, +0.40, +1.45),
-    "BLOCK_RIGHT":         (-0.18, -1.12, +1.50, +0.15, +0.60, +1.45),
-    "BLOCK_HIGH":          (-0.24, -1.14, +1.48, +0.04, +0.52, +1.45),
-    "SHIELD_BASH":         (-0.22, -1.20, +1.52, +0.14, +0.55, +1.45),
-    "SHIELD_WIDE":         (-0.42, -1.06, +1.46, +0.15, +0.38, +1.45),
-    "UNHOOK_SHIELD":       (-0.56, -1.10, +1.48, +0.14, +0.28, +1.45),
-    "SHIELD_FLINCH":       (-0.38, -1.06, +1.48, +0.08, +0.38, +1.45),
-    "SHIELD_JAR":          (-0.26, -1.24, +1.54, +0.08, +0.52, +1.45),
-    "SHIELD_FORTRESS":     (-0.25, -1.16, +1.50, +0.10, +0.52, +1.45),
-    "SHIELD_PARRY_SWEEP":  (-0.36, -1.12, +1.48, +0.12, +0.42, +1.45),
-    "SHIELD_SKY_RAISE":    (-0.26, -1.16, +1.48, +0.02, +0.50, +1.45),
-    "SHIELD_OPEN_BAIT":    (-0.36, -1.06, +1.44, +0.15, +0.42, +1.45),
+    "SHIELD_COUNTER_PUSH": (-0.22, -1.24, +1.54, +0.12, +0.55, +1.45),
+    "BLOCK_LEFT":          (-0.44, -1.10, +1.48, +0.15, +0.35, +1.45),
+    "BLOCK_RIGHT":         (-0.18, -1.12, +1.50, +0.15, +0.62, +1.45),
+    "BLOCK_HIGH":          (-0.24, -1.10, +1.48, -0.05, +0.52, +1.45),
+    "SHIELD_BASH":         (-0.22, -1.20, +1.52, +0.15, +0.55, +1.45),
+    "SHIELD_WIDE":         (-0.54, -1.05, +1.45, +0.15, +0.25, +1.45),
+    "UNHOOK_SHIELD":       (-0.68, -1.12, +1.48, +0.12, +0.15, +1.45),
+    "SHIELD_FLINCH":       (-0.56, -1.04, +1.48, -0.12, +0.18, +1.45),
+    "SHIELD_JAR":          (-0.28, -1.28, +1.56, +0.02, +0.52, +1.45),
+    "SHIELD_FORTRESS":     (-0.26, -1.18, +1.52, +0.10, +0.52, +1.45),
+    "SHIELD_PARRY_SWEEP":  (-0.64, -1.06, +1.44, +0.02, +0.12, +1.45),
+    "SHIELD_SKY_RAISE":    (-0.50, -1.04, +1.48, -0.35, +0.22, +1.45),
+    "SHIELD_OPEN_BAIT":    (-0.70, -1.02, +1.42, +0.05, +0.08, +1.45),
 }
 # 实测 A 车 arm_left_wrist_roll 标定零点与 B 车相差 1036 ticks (~91°)，加 -1.50 rad 偏置使两车举盾均竖直正对对手
 LEFT_SHIELD_ROLL_OFFSET = {A: -1.50, B: 0.0}
@@ -230,107 +228,6 @@ def sword_shield_clearance_m(right_q, left_q, *, blade_len_m: float = 0.48) -> t
     return blade_d, wrist_dx
 
 
-def _urdf_to_world_pt(pose: tuple[float, float, float], urdf_pt: tuple[float, float, float]) -> tuple[float, float, float]:
-    bx, by, bz = -urdf_pt[1], urdf_pt[0], urdf_pt[2]
-    c, s = math.cos(pose[2]), math.sin(pose[2])
-    return (pose[0] + c * bx - s * by, pose[1] + s * bx + c * by, bz)
-
-
-def _urdf_to_world_vec(pose: tuple[float, float, float], urdf_vec: tuple[float, float, float]) -> tuple[float, float, float]:
-    bx, by, bz = -urdf_vec[1], urdf_vec[0], urdf_vec[2]
-    c, s = math.cos(pose[2]), math.sin(pose[2])
-    return (c * bx - s * by, s * bx + c * by, bz)
-
-
-def evaluate_3d_clash_geometry(
-    atk_pose: tuple[float, float, float],
-    atk_qr_prev,
-    atk_qr_now,
-    dfn_pose: tuple[float, float, float],
-    dfn_ql_now,
-    dfn_qr_now,
-    *,
-    blade_len_m: float = 0.48,
-    shield_r_m: float = 0.165,
-    shield_half_thick_m: float = 0.060,
-    blade_clash_r_m: float = 0.080,
-) -> tuple[str, float, float]:
-    """基于双车实测位姿与 12 轴实测关节角的真 3D 空间扫掠碰撞裁判：
-    返回 (verdict, min_shield_dist_m, min_target_margin_m)
-    verdict ∈ {"shield_parry", "blade_clash", "clean_hit", "miss"}
-    """
-    wl_u, dl_u = arm_wrist_pose_fk("left", dfn_ql_now)
-    wl = _urdf_to_world_pt(dfn_pose, wl_u)
-    dl = _urdf_to_world_vec(dfn_pose, dl_u)
-    dn_norm = max(1e-6, math.sqrt(dl[0] ** 2 + dl[1] ** 2 + dl[2] ** 2))
-    disk_n = (dl[0] / dn_norm, dl[1] / dn_norm, dl[2] / dn_norm)
-    disk_c = (wl[0] + 0.03 * disk_n[0], wl[1] + 0.03 * disk_n[1], wl[2] - 0.02)
-
-    wd_u, dd_u = arm_wrist_pose_fk("right", dfn_qr_now)
-    sd0 = _urdf_to_world_pt(dfn_pose, wd_u)
-    dd = _urdf_to_world_vec(dfn_pose, dd_u)
-    sd1 = (sd0[0] + blade_len_m * dd[0], sd0[1] + blade_len_m * dd[1], sd0[2] + blade_len_m * dd[2])
-
-    dc, ds = math.cos(dfn_pose[2]), math.sin(dfn_pose[2])
-    dlx, dly = -ds, dc
-    chest_xy = (dfn_pose[0] + 0.22 * dc, dfn_pose[1] + 0.22 * ds)
-    r_shoulder_xy = (dfn_pose[0] + 0.24 * dc - 0.16 * dlx, dfn_pose[1] + 0.24 * ds - 0.16 * dly)
-
-    q0 = atk_qr_prev if (atk_qr_prev is not None and len(atk_qr_prev) >= 6) else atk_qr_now
-    parried = False
-    blade_clash = False
-    hit_target = False
-    min_sh_d = 99.0
-    min_tgt_margin = 99.0
-
-    for k in range(5):
-        a = k / 4.0
-        q = tuple((1.0 - a) * float(s) + a * float(e) for s, e in zip(q0[:6], atk_qr_now[:6]))
-        wa_u, da_u = arm_wrist_pose_fk("right", q)
-        sa0 = _urdf_to_world_pt(atk_pose, wa_u)
-        da = _urdf_to_world_vec(atk_pose, da_u)
-        sa1 = (sa0[0] + blade_len_m * da[0], sa0[1] + blade_len_m * da[1], sa0[2] + blade_len_m * da[2])
-
-        for j in range(9):
-            u = 0.20 + 0.80 * (j / 8.0)
-            bx = sa0[0] + u * (sa1[0] - sa0[0])
-            by = sa0[1] + u * (sa1[1] - sa0[1])
-            bz = sa0[2] + u * (sa1[2] - sa0[2])
-
-            px, py, pz = bx - disk_c[0], by - disk_c[1], bz - disk_c[2]
-            dn = px * disk_n[0] + py * disk_n[1] + pz * disk_n[2]
-            tx, ty, tz = px - dn * disk_n[0], py - dn * disk_n[1], pz - dn * disk_n[2]
-            rp = math.sqrt(tx * tx + ty * ty + tz * tz)
-            min_sh_d = min(min_sh_d, math.hypot(rp, dn))
-            if abs(dn) <= shield_half_thick_m and rp <= shield_r_m:
-                parried = True
-
-            for v in (0.25, 0.50, 0.75, 1.0):
-                dbx = sd0[0] + v * (sd1[0] - sd0[0])
-                dby = sd0[1] + v * (sd1[1] - sd0[1])
-                dbz = sd0[2] + v * (sd1[2] - sd0[2])
-                if math.sqrt((bx - dbx) ** 2 + (by - dby) ** 2 + (bz - dbz) ** 2) <= blade_clash_r_m:
-                    blade_clash = True
-
-            if u >= 0.45 and (0.38 <= bz <= 1.12):
-                d_ch = math.hypot(bx - chest_xy[0], by - chest_xy[1]) - 0.265
-                d_rs = math.hypot(bx - r_shoulder_xy[0], by - r_shoulder_xy[1]) - 0.205
-                margin = min(d_ch, d_rs)
-                min_tgt_margin = min(min_tgt_margin, margin)
-                if margin <= 0.0:
-                    hit_target = True
-
-    if parried:
-        return "shield_parry", min_sh_d, min_tgt_margin
-    if blade_clash and not hit_target:
-        return "blade_clash", min_sh_d, min_tgt_margin
-    if hit_target:
-        return "clean_hit", min_sh_d, min_tgt_margin
-    if blade_clash:
-        return "blade_clash", min_sh_d, min_tgt_margin
-    return "miss", min_sh_d, min_tgt_margin
-
-
 def _arm_goal(joint_names, positions, duration_s, *, start_positions=None, curve_steps: int = 5):
     """构造平滑余弦 S 曲线多路点机械臂轨迹，降低启停电流尖峰同时提升中段挥剑爆发力。"""
     goal = FollowJointTrajectory.Goal()
@@ -367,8 +264,8 @@ def _arm_goal(joint_names, positions, duration_s, *, start_positions=None, curve
                 time_from_start=Duration(sec=sec, nanosec=nsec),
             )
         ]
-    goal.path_tolerance = [JointTolerance(name=jn, position=2.25) for jn in joint_names]
-    goal.goal_tolerance = [JointTolerance(name=jn, position=0.42) for jn in joint_names]
+    goal.path_tolerance = [JointTolerance(name=jn, position=0.85) for jn in joint_names]
+    goal.goal_tolerance = [JointTolerance(name=jn, position=0.25) for jn in joint_names]
     goal.goal_time_tolerance = Duration(sec=1, nanosec=500_000_000)
     return goal
 
@@ -392,20 +289,20 @@ def _body_vel_to_goal(pose, goal_xy, target_yaw, max_speed, max_yaw):
     yaw_err = _wrap_angle(target_yaw - pose[2])
     vx = vy = 0.0
     if dist > 0.02:
-        speed = min(max_speed, max(0.06, 1.65 * dist))
+        speed = min(max_speed, max(0.05, 1.15 * dist))
         scale = speed / dist
         c, s = math.cos(pose[2]), math.sin(pose[2])
         vx = (c * dx + s * dy) * scale
         vy = (-s * dx + c * dy) * scale
     wz = 0.0
     if abs(yaw_err) > 0.025:
-        wz = max(-max_yaw, min(max_yaw, 2.65 * yaw_err))
+        wz = max(-max_yaw, min(max_yaw, 1.55 * yaw_err))
     return BodyVelocity(vx, vy, wz)
 
 
 def _ramp_velocity(
     prev: BodyVelocity, target: BodyVelocity, dt: float,
-    *, max_accel: float = 0.85, max_yaw_accel: float = 4.20,
+    *, max_accel: float = 0.40, max_yaw_accel: float = 1.65,
 ) -> BodyVelocity:
     """平滑限制底盘线/角加速度，消除急换向瞬时反向电流尖峰（不影响急停直通零速）。"""
     dvx = target.x_m_s - prev.x_m_s

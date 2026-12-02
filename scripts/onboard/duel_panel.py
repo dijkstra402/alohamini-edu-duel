@@ -97,9 +97,6 @@ COMBAT_ZH = {
     "clash": "剑刃交锋",
     "retreat": "拉开身位",
     "counter": "防反斩击",
-    "parry_duet": "逐拍拆招",
-    "pose_hold": "亮剑收势",
-    "showdown": "巅峰对峙",
 }
 
 THREAT_ZH = {
@@ -584,7 +581,6 @@ class DuelPanelApp:
         self._prev_scores: tuple[int, int] | None = None
         self._prev_event: str = ""
         self._prev_combo: str = ""
-        self._prev_showdown: bool = False
         self._showcase_zh = {
             "infinity_flourish": "剑花破空",
             "dragon_ascent": "潜龙升天",
@@ -823,7 +819,6 @@ class DuelPanelApp:
             vcontact = bool(st.get("vision_contact", False))
             ev = str(st.get("last_event", "") or "")
             combo_now = str(st.get("combo_name", "") or "")
-            showdown_now = bool(st.get("showdown_active", False))
 
             rid = str(st.get("robot_id", self.robot_id))
             voice_host = bool(st.get("standalone")) or (rid == "sword_a")
@@ -870,35 +865,31 @@ class DuelPanelApp:
                 elif phase == "ESTOP" and self._prev_phase != "ESTOP":
                     self._trigger_flash(C_RED, "■  已触发紧急停止", 0.80, "estop")
                 elif phase == "FIGHTING":
-                    if (showdown_now and not self._prev_showdown) or (ev != self._prev_event and "巅峰对决" in ev):
-                        self._trigger_flash("#facc15", f"⚡ 巅峰对决 · 蓄势待发！  A {sa} : {sb} B", 1.18, "salute")
-                    elif self._prev_scores is not None and (sa, sb) != self._prev_scores and (sa + sb) > sum(self._prev_scores):
-                        self._trigger_flash(C_GREEN, f"★ 3D破防有效命中 +1！  A {sa} : {sb} B", 0.72, "score")
+                    if self._prev_scores is not None and (sa, sb) != self._prev_scores and (sa + sb) > sum(self._prev_scores):
+                        self._trigger_flash(C_GREEN, f"★ 得分！当前 A {sa} : {sb} B", 0.70, "score")
                         if voice_host:
-                            self.sfx.play_voice("v_hit", cooldown_s=6.0)
-                    elif ev != self._prev_event and "化解" in ev:
-                        self._trigger_flash(C_BLUE, "🛡 叮！3D精准格挡化解（不计分·伺机防反）", 0.58, "block")
+                            self.sfx.play_voice("v_hit" if "命中" in ev else "v_block", cooldown_s=5.5)
+                    elif ev != self._prev_event and "变招" in ev:
+                        self._trigger_flash(C_AMBER, "👁  视觉临场变招破防！", 0.55, "clash")
+                    elif ev != self._prev_event and ("盾牌" in ev or "格挡" in ev or "换权" in ev):
+                        self._trigger_flash(C_BLUE, "🛡  盾挡反击！", 0.50, "block")
                         if voice_host:
-                            self.sfx.play_voice("v_block", cooldown_s=7.0)
+                            self.sfx.play_voice("v_block", cooldown_s=5.5)
                     elif impacts > self._prev_impacts:
                         imp_kind = str(st.get("last_impact_kind", "") or "")
                         if "shield" in imp_kind:
-                            self._trigger_flash(C_BLUE, "🛡 盾牌实感受阻反震！", 0.45, "block")
+                            self._trigger_flash(C_BLUE, "🛡 盾牌硬挡反震！", 0.45, "block")
+                            if voice_host:
+                                self.sfx.play_voice("v_block", cooldown_s=5.5)
                         else:
-                            self._trigger_flash("#38bdf8", "⚡ 剑刃实感受阻交击！", 0.45, "clash")
-                    elif ev != self._prev_event and "拆招" in ev:
-                        self._trigger_flash(C_CYAN, "🛡 见招拆招 · 双臂跟挡！", 0.42, None)
-                    elif ev != self._prev_event and "变招" in ev:
-                        self._trigger_flash(C_AMBER, "👁  视觉临场变招直攻空档！", 0.48, "clash")
+                            self._trigger_flash("#38bdf8", "⚡ 剑刃金属交击！", 0.45, "clash")
+                    elif vcontact and not self._prev_vcontact:
+                        self._trigger_flash("#38bdf8", "⚡ 剑盾交锋碰撞！", 0.45, "clash")
                     elif combo_now in self._showcase_zh and (combo_now != self._prev_combo or (ev != self._prev_event and "绝学【" in ev)):
-                        self._trigger_flash("#e879f9", f"✨ 绝学 · {self._showcase_zh[combo_now]}！", 0.58, "clash")
+                        self._trigger_flash("#e879f9", f"✨ 绝学 · {self._showcase_zh[combo_now]}！", 0.65, "clash")
 
-                if 1.0 < batt_v < 10.55:
-                    self._low_batt_ticks = getattr(self, "_low_batt_ticks", 0) + 1
-                else:
-                    self._low_batt_ticks = 0
-                if self._low_batt_ticks >= 6 or (ev != self._prev_event and "电量偏低" in ev):
-                    self.sfx.play_voice("v_low_bat", cooldown_s=60.0)
+                if (1.0 < batt_v < 10.8) or (ev != self._prev_event and "电量偏低" in ev):
+                    self.sfx.play_voice("v_low_bat", cooldown_s=45.0)
 
             self._prev_phase = phase
             self._prev_scores = (sa, sb)
@@ -906,7 +897,6 @@ class DuelPanelApp:
             self._prev_vcontact = vcontact
             self._prev_event = ev
             self._prev_combo = combo_now
-            self._prev_showdown = showdown_now
 
         self.status = st
         if st is not None and "arms_enabled" in st:
@@ -918,8 +908,6 @@ class DuelPanelApp:
         else:
             sig = (
                 phase,
-                str(st.get("combat_state", "")),
-                showdown_now,
                 sa,
                 sb,
                 int(st.get("clash_count", 0) or 0),
