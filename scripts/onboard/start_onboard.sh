@@ -67,6 +67,16 @@ if [ "$ENABLE_VISION" = "1" ] && [ -f "$ONBOARD_DIR/duel_vision.py" ]; then
 fi
 
 # 2. 自愈本机激光雷达与 IMU 传感器容器（挂载动态 /dev + cgroup 串口白名单，免疫运动 EMI 导致的 ttyUSB1->ttyUSB2 重枚举断连）
+if [ -e /dev/imu_usb ] && ! python3 -c "import os; fd=os.open('/dev/imu_usb', os.O_RDONLY|os.O_NONBLOCK); os.close(fd)" 2>/dev/null; then
+  IMU_DEV_PATH=$(udevadm info -q path -n /dev/imu_usb 2>/dev/null | sed -E 's|/tty/.*||; s|:[^/]*$||')
+  if [ -n "$IMU_DEV_PATH" ] && [ -f "/sys${IMU_DEV_PATH}/authorized" ]; then
+    log "检测到 /dev/imu_usb 端点异常(Errno 5)，自动软重置 USB 端口 /sys${IMU_DEV_PATH}..."
+    echo 0 | sudo tee "/sys${IMU_DEV_PATH}/authorized" >/dev/null 2>&1 || true
+    sleep 0.5
+    echo 1 | sudo tee "/sys${IMU_DEV_PATH}/authorized" >/dev/null 2>&1 || true
+    sleep 1.0
+  fi
+fi
 CUR_BINDS=$(sudo docker inspect --format '{{range .HostConfig.Binds}}{{.}} {{end}}' alohamini-edu-sensors 2>/dev/null || true)
 CUR_DOM=$(sudo docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' alohamini-edu-sensors 2>/dev/null | grep '^ROS_DOMAIN_ID=' | cut -d= -f2 || true)
 CUR_DDS=$(sudo docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' alohamini-edu-sensors 2>/dev/null | grep '^CYCLONEDDS_URI=' || true)
@@ -79,7 +89,6 @@ if [ "$IS_UP" != "true" ] || [ "$CUR_DOM" != "$ROS_DOMAIN_ID" ] || [[ "$CUR_DDS"
   sudo docker rm -f alohamini-edu-sensors >/dev/null 2>&1 || true
   sudo docker run -d --name alohamini-edu-sensors --network host \
     --log-opt max-size=15m --log-opt max-file=2 \
-    --memory=480m --memory-swap=600m \
     -v /dev:/dev \
     --device-cgroup-rule='c 188:* rmw' \
     --device-cgroup-rule='c 166:* rmw' \
@@ -108,11 +117,11 @@ if ss -tln 2>/dev/null | grep -q ':5555 ' && ! pgrep -f '/alohamini host --robot
 fi
 if [ "$FORCE_RESTART_HOST" = "1" ]; then
   log "强制重启本机 alohamini host 守护进程..."
-  pkill -f 'run_host_supervised\.sh' 2>/dev/null || true
+  pkill -f 'bash .*/run_host_supervised\.sh$' 2>/dev/null || true
   pkill -f '/alohamini host --robot_model' 2>/dev/null || true
   sleep 1.5
 fi
-if ! pgrep -f 'run_host_supervised\.sh' >/dev/null 2>&1 && ! ss -tln 2>/dev/null | grep -q ':5555 '; then
+if ! pgrep -f 'bash .*/run_host_supervised\.sh$' >/dev/null 2>&1 && ! ss -tln 2>/dev/null | grep -q ':5555 '; then
   log "启动本机 alohamini host 守护进程 (127.0.0.1, 无相机模式)..."
   setsid bash "$ONBOARD_DIR/run_host_supervised.sh" </dev/null >/dev/null 2>&1 &
   # 等待 5555 监听就绪（最长 12 秒，给夹爪回位 + 升降轴归零留足余量）
@@ -132,6 +141,19 @@ elif ! ss -tln 2>/dev/null | grep -q ':5555 '; then
     fi
     sleep 0.5
   done
+  if ! ss -tln 2>/dev/null | grep -q ':5555 '; then
+    log "守护进程未监听 5555，强制重新拉起 alohamini host..."
+    pkill -f 'bash .*/run_host_supervised\.sh$' 2>/dev/null || true
+    setsid bash "$ONBOARD_DIR/run_host_supervised.sh" </dev/null >/dev/null 2>&1 &
+    for _ in $(seq 1 20); do
+      if ss -tln 2>/dev/null | grep -q ':5555 '; then
+        log "alohamini host 端口 5555 已就绪，等待升降轴归零..."
+        sleep 2.5
+        break
+      fi
+      sleep 0.5
+    done
+  fi
 fi
 
 # 4. 运行模式：默认 MAP_FREE=1（免建图开放场地，不依赖 3x3 围栏与先验地图，仅凭纯里程计+雷达锁敌+Wi-Fi同步即可博弈）
