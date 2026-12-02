@@ -4181,14 +4181,29 @@ poll();setInterval(poll,500);
 
 
 def _start_http_server(engine: OnboardDuelEngine, port: int):
+    class FastThreadingHTTPServer(ThreadingHTTPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+        request_queue_size = 64
+
     class Handler(BaseHTTPRequestHandler):
+        timeout = 4.0
+
         def log_message(self, format, *args):  # noqa: A002
             pass
+
+        def handle(self):
+            try:
+                super().handle()
+            except (ConnectionError, TimeoutError, OSError):
+                pass
 
         def _reply(self, code: int, body: dict):
             raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Connection", "close")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
@@ -4198,9 +4213,27 @@ def _start_http_server(engine: OnboardDuelEngine, port: int):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Connection", "close")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
+
+        def do_HEAD(self):
+            path = self.path.split("?", 1)[0]
+            self.send_response(200 if path in ("/", "/remote", "/status") else 404)
+            self.send_header("Content-Type", "application/json; charset=utf-8" if path == "/status" else "text/html; charset=utf-8")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Connection", "close")
+            self.end_headers()
+
+        def do_OPTIONS(self):
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Connection", "close")
+            self.end_headers()
 
         def do_GET(self):
             path = self.path.split("?", 1)[0]
@@ -4208,6 +4241,10 @@ def _start_http_server(engine: OnboardDuelEngine, port: int):
                 self._reply_html(REMOTE_HTML)
             elif path == "/status":
                 self._reply(200, engine.snapshot_status())
+            elif path == "/favicon.ico":
+                self.send_response(204)
+                self.send_header("Connection", "close")
+                self.end_headers()
             else:
                 self._reply(404, {"error": "not found"})
 
@@ -4237,7 +4274,7 @@ def _start_http_server(engine: OnboardDuelEngine, port: int):
             else:
                 self._reply(404, {"error": "not found"})
 
-    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    server = FastThreadingHTTPServer(("0.0.0.0", port), Handler)
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
     return server
