@@ -81,6 +81,8 @@ class ArmController:
         self._sent: dict[str, float] = {}
         self._new_command = False
         self._fresh = False
+        self._limp_since: dict[str, float] = {}
+        self._last_torque_repair_at: dict[str, float] = {}
 
     @property
     def requested_targets(self) -> dict[str, float]:
@@ -140,6 +142,7 @@ class ArmController:
         self._new_command = False
         self._fresh = False
         self._guard.cancel_candidates()
+        self._limp_since.clear()
 
     def observe(self, batches: tuple[FeedbackBatch, ...]) -> None:
         self._fresh = False
@@ -222,11 +225,12 @@ class ArmController:
         for name, (lower, upper) in self._command_bounds.items():
             if name in goals:
                 goals[name] = max(lower, min(upper, goals[name]))
+        now = time.monotonic()
         limited = self._guard.limit(
             goals,
             self._positions,
             self._currents,
-            now=time.monotonic(),
+            now=now,
             feedback_times_s=self._feedback_times_s,
         )
         # Check both arms before either bus is written. A hold outside calibrated
@@ -249,6 +253,25 @@ class ArmController:
                 if applied.keys() != requested.keys():
                     raise RuntimeError("Device did not confirm every gripper output limit")
                 self._guard.confirm_output_limits(applied)
+        for source, group in self._groups.items():
+            repair_fn = getattr(self._devices[source], "repair_dropped_position_torque", None)
+            if repair_fn is None:
+                continue
+            for name in group:
+                pos_err = abs(limited[name] - self._positions[name])
+                cur_a = abs(self._currents.get(name, 0.0))
+                if pos_err >= 0.32 and cur_a < 0.020:
+                    since = self._limp_since.setdefault(name, now)
+                    if (
+                        now - since >= 0.35
+                        and now - self._last_torque_repair_at.get(name, -1e9) >= 1.50
+                    ):
+                        self._limp_since.pop(name, None)
+                        self._last_torque_repair_at[name] = now
+                        if repair_fn(name, limited[name]):
+                            self._sent.pop(name, None)
+                else:
+                    self._limp_since.pop(name, None)
         for source, group in self._groups.items():
             changed = {
                 name: position

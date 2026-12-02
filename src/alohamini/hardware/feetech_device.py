@@ -1117,6 +1117,36 @@ class FeetechBusDevice(MotorsBus):
             if self._read_register(name, _GOAL_POSITION, 2) != target:
                 self._write_verified(name, _GOAL_POSITION, 2, target)
 
+    def repair_dropped_position_torque(self, name: str, target_rad: float) -> bool:
+        """Re-enable Torque_Enable (reg 40) if a transient brownout silently unloaded an arm joint.
+
+        Strictly restricted to calibrated position-controlled joints (never velocity/lift axes).
+        """
+        self._check_thread()
+        if (
+            not self._ready
+            or name not in self._positions
+            or name not in self._verified
+            or name not in self._modes
+        ):
+            return False
+        torque = self._read_register(name, _TORQUE_ENABLE, 1)
+        if torque != 0:
+            return False
+        encoded_goal = self.encode_positions({name: target_rad})[name]
+        if name in self._output_limits and name in self._output_limit_baselines:
+            cap = min(int(self._output_limits[name] * 1000), self._output_limit_baselines[name])
+            self._write_verified(name, _OUTPUT_LIMIT, 2, cap)
+        self._write_verified(name, _GOAL_POSITION, 2, encoded_goal)
+        self._write_verified(name, _TORQUE_ENABLE, 1, 1)
+        logger.warning(
+            "Recovered dropped Torque_Enable (reg 40=0) after transient brownout: %s %s (ID %s)",
+            self._path,
+            name,
+            self._ids[name],
+        )
+        return True
+
     def _encode_output_limits(self, limits: Mapping[str, float]) -> dict[str, int]:
         self._check_thread()
         if (

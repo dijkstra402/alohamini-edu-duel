@@ -102,7 +102,7 @@ COUNTDOWN_S = 3.0
 RAISING_CEREMONY_S = 3.60
 CELEBRATING_CEREMONY_S = 5.40
 AUTO_LOOP_REST_S = 25.0
-AUTO_LOOP_MIN_VOLT = 10.8
+AUTO_LOOP_MIN_VOLT = 11.0
 LIDAR_OPP_STALE_S = 1.2
 # 无网单机 6 层硬安全常量（均在 base_link 坐标系校验）
 SA_LOOKAHEAD_S = 0.25
@@ -127,85 +127,85 @@ SA_OPP_STILL_STOP_S = 4.2
 SA_COMBOS: dict[str, list[tuple[float, str, str, float, float, str, bool]]] = {
     "overhead_cleave": [
         (0.44, "OVERHEAD_PREP", "GUARD", 1.16, +0.14, "高举蓄力！", False),
-        (0.40, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "力劈华山前劈！", True),
+        (0.40, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 1.06, 0.00, "力劈华山前劈！", True),
     ],
     "pierce_lunge": [
         (0.40, "PIERCE_PREP", "BLOCK_HIGH", 1.18, -0.12, "收肘瞄准！", False),
-        (0.36, "PIERCE_THRUST", "SHIELD_BASH", 1.04, 0.00, "疾风直刺点盾！", True),
+        (0.36, "PIERCE_THRUST", "SHIELD_BASH", 1.06, 0.00, "疾风直刺点盾！", True),
     ],
     "double_sweep": [
         (0.42, "SWEEP_RIGHT", "SHIELD_WIDE", 1.12, +0.10, "右翼展剑横拉！", False),
-        (0.38, "SWEEP_LEFT", "SHIELD_WIDE", 1.04, -0.04, "左侧疾风横扫！", True),
-        (0.40, "THRUST_RIGHT", "SHIELD_COUNTER_PUSH", 1.04, +0.04, "跟进二连斜劈！", True),
+        (0.38, "SWEEP_LEFT", "SHIELD_WIDE", 1.06, -0.04, "左侧疾风横扫！", True),
+        (0.40, "THRUST_RIGHT", "SHIELD_COUNTER_PUSH", 1.06, +0.04, "跟进二连斜劈！", True),
     ],
     "bait_riposte": [
         (0.46, "HIGH_READY", "SHIELD_TAUNT", 1.28, -0.16, "虚步诱敌深入！", False),
-        (0.38, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "回马枪闪电直刺！", True),
+        (0.38, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 1.06, 0.00, "回马枪闪电直刺！", True),
     ],
     "low_uppercut": [
         (0.40, "FEINT_LEFT", "GUARD", 1.14, -0.14, "左晃骗盾！", False),
         (0.42, "LOW_SWEEP", "SHIELD_WIDE", 1.10, +0.10, "快速扫下盘！", False),
-        (0.38, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "低位撩剑挑击！", True),
+        (0.38, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 1.06, 0.00, "低位撩剑挑击！", True),
     ],
     "cross_x_slash": [
         (0.42, "OVERHEAD_PREP", "SHIELD_TAUNT", 1.16, +0.16, "十字斩起手蓄势！", False),
-        (0.38, "CROSS_SLASH_L", "SHIELD_WIDE", 1.04, -0.10, "斜角十字左斩！", True),
-        (0.38, "CROSS_SLASH_R", "SHIELD_COUNTER_PUSH", 1.04, +0.10, "反手交叉右劈！", True),
+        (0.38, "CROSS_SLASH_L", "SHIELD_WIDE", 1.06, -0.10, "斜角十字左斩！", True),
+        (0.38, "CROSS_SLASH_R", "SHIELD_COUNTER_PUSH", 1.06, +0.10, "反手交叉右劈！", True),
     ],
     "feint_blitz": [
         (0.40, "FEINT_RIGHT", "GUARD", 1.14, +0.16, "右虚晃晃开重心！", False),
-        (0.36, "QUICK_JAB", "SHIELD_COUNTER_PUSH", 1.04, -0.02, "闪电抢刺中路！", True),
-        (0.40, "SWEEP_LEFT", "SHIELD_WIDE", 1.04, -0.08, "衔接横扫追砍！", True),
+        (0.36, "QUICK_JAB", "SHIELD_COUNTER_PUSH", 1.06, -0.02, "闪电抢刺中路！", True),
+        (0.40, "SWEEP_LEFT", "SHIELD_WIDE", 1.06, -0.08, "衔接横扫追砍！", True),
     ],
     "whirlwind_flurry": [
         (0.42, "SPIN_FLOURISH", "SHIELD_TAUNT", 1.18, -0.14, "旋腕花式亮剑！", False),
-        (0.40, "SWEEP_RIGHT", "SHIELD_WIDE", 1.06, +0.12, "旋身右弧劈！", True),
-        (0.38, "PIERCE_THRUST", "SHIELD_BASH", 1.04, 0.00, "收尾疾刺点盾！", True),
+        (0.40, "SWEEP_RIGHT", "SHIELD_WIDE", 1.08, +0.12, "旋身右弧劈！", True),
+        (0.38, "PIERCE_THRUST", "SHIELD_BASH", 1.06, 0.00, "收尾疾刺点盾！", True),
     ],
-    # 新增 8 套高观赏性剑盾绝学连招（3~4 拍连贯大动作 + 蛇形横移 + 1.04m 安全接触距）
+    # 新增 8 套高观赏性剑盾绝学连招（3~4 拍连贯大动作 + 蛇形横移 + 1.06m 缓冲接触距）
     "infinity_flourish": [
         (0.40, "SKY_FLOURISH_L", "SHIELD_SKY_RAISE", 1.22, -0.14, "左翼扬剑画虹！", False),
         (0.40, "SKY_FLOURISH_R", "SHIELD_PARRY_SWEEP", 1.14, +0.16, "右翼旋腕画∞剑花！", False),
-        (0.36, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "剑花敛锋闪电直刺！", True),
-        (0.38, "SWEEP_LEFT", "SHIELD_WIDE", 1.04, -0.10, "贴身横扫追斩！", True),
+        (0.36, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 1.06, 0.00, "剑花敛锋闪电直刺！", True),
+        (0.38, "SWEEP_LEFT", "SHIELD_WIDE", 1.06, -0.10, "贴身横扫追斩！", True),
     ],
     "dragon_ascent": [
         (0.42, "LOW_PREP", "SHIELD_FORTRESS", 1.20, -0.14, "重盾压阵伏身蓄力！", False),
         (0.40, "DRAGON_RISE", "SHIELD_SKY_RAISE", 1.08, +0.12, "潜龙冲天大挑斩！", True),
-        (0.38, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "顺势泰山压顶重劈！", True),
+        (0.38, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 1.06, 0.00, "顺势泰山压顶重劈！", True),
     ],
     "backhand_whip": [
         (0.44, "BACKHAND_COIL", "SHIELD_OPEN_BAIT", 1.22, +0.18, "背剑藏锋大开中门！", False),
-        (0.38, "BACKHAND_SNAP", "SHIELD_PARRY_SWEEP", 1.04, -0.12, "反手翻腕鞭抽快斩！", True),
-        (0.38, "CROSS_SLASH_L", "SHIELD_WIDE", 1.04, +0.06, "逆向十字封喉劈！", True),
+        (0.38, "BACKHAND_SNAP", "SHIELD_PARRY_SWEEP", 1.06, -0.12, "反手翻腕鞭抽快斩！", True),
+        (0.38, "CROSS_SLASH_L", "SHIELD_WIDE", 1.06, +0.06, "逆向十字封喉劈！", True),
     ],
     "tempest_four_hit": [
         (0.38, "FEINT_LEFT", "GUARD", 1.16, -0.16, "疾步左晃夺先手！", False),
-        (0.34, "TEMPEST_HIGH", "SHIELD_FORTRESS", 1.04, +0.08, "疾风高路压顶劈！", True),
-        (0.36, "TEMPEST_LOW", "SHIELD_WIDE", 1.04, -0.10, "急落低扫下盘！", True),
-        (0.36, "QUICK_JAB", "SHIELD_BASH", 1.04, 0.00, "四连绝杀闪电点刺！", True),
+        (0.34, "TEMPEST_HIGH", "SHIELD_FORTRESS", 1.06, +0.08, "疾风高路压顶劈！", True),
+        (0.36, "TEMPEST_LOW", "SHIELD_WIDE", 1.06, -0.10, "急落低扫下盘！", True),
+        (0.36, "QUICK_JAB", "SHIELD_BASH", 1.06, 0.00, "四连绝杀闪电点刺！", True),
     ],
     "shield_ram_riposte": [
         (0.42, "FENCING_EN_GARDE", "SHIELD_FORTRESS", 1.18, +0.12, "重盾铁壁稳步前压！", False),
         (0.38, "HIGH_READY", "SHIELD_PARRY_SWEEP", 1.08, -0.14, "大弧横拨荡开来剑！", False),
-        (0.38, "FINISHER_CLEAVE", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "破防瞬间雷霆重斩！", True),
+        (0.38, "FINISHER_CLEAVE", "SHIELD_COUNTER_PUSH", 1.06, 0.00, "破防瞬间雷霆重斩！", True),
     ],
     "twister_waltz": [
         (0.40, "DOUBLE_SPIN_A", "SHIELD_TAUNT", 1.20, +0.22, "左旋身双剑花舞！", False),
         (0.40, "DOUBLE_SPIN_B", "SHIELD_PARRY_SWEEP", 1.12, -0.22, "右跨步反手旋剑！", False),
-        (0.38, "SWEEP_RIGHT", "SHIELD_WIDE", 1.04, +0.12, "弧线圆月斩腰！", True),
-        (0.38, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 1.04, -0.04, "回挑收剑点杀！", True),
+        (0.38, "SWEEP_RIGHT", "SHIELD_WIDE", 1.06, +0.12, "弧线圆月斩腰！", True),
+        (0.38, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 1.06, -0.04, "回挑收剑点杀！", True),
     ],
     "imperial_finisher": [
         (0.46, "FINISHER_APEX", "SHIELD_SKY_RAISE", 1.24, -0.16, "剑盾齐举高空蓄威！", False),
-        (0.38, "FINISHER_CLEAVE", "SHIELD_FORTRESS", 1.04, 0.00, "天穹绝杀凌空劈落！", True),
-        (0.38, "THRUST_RIGHT", "SHIELD_BASH", 1.04, +0.08, "斜肩追心补刺！", True),
+        (0.38, "FINISHER_CLEAVE", "SHIELD_FORTRESS", 1.06, 0.00, "天穹绝杀凌空劈落！", True),
+        (0.38, "THRUST_RIGHT", "SHIELD_BASH", 1.06, +0.08, "斜肩追心补刺！", True),
     ],
     "fencer_trifecta": [
         (0.38, "FENCING_EN_GARDE", "GUARD", 1.18, +0.14, "西洋剑士标准亮剑！", False),
-        (0.34, "QUICK_JAB", "SHIELD_WIDE", 1.06, -0.06, "前点试探佯攻！", True),
-        (0.36, "THRUST_LEFT", "SHIELD_PARRY_SWEEP", 1.04, +0.10, "左翼穿云快刺！", True),
-        (0.36, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 1.04, 0.00, "三连刺终结一击！", True),
+        (0.34, "QUICK_JAB", "SHIELD_WIDE", 1.08, -0.06, "前点试探佯攻！", True),
+        (0.36, "THRUST_LEFT", "SHIELD_PARRY_SWEEP", 1.06, +0.10, "左翼穿云快刺！", True),
+        (0.36, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 1.06, 0.00, "三连刺终结一击！", True),
     ],
 }
 COMBO_ZH = {
@@ -2729,8 +2729,8 @@ class OnboardDuelEngine(Node):
             and (not math.isfinite(raw_min_r) or raw_min_r >= 0.44)
         )
 
-        # 记忆对手高频来剑方位（仅统计本机前置相机看到的威胁）
-        if self._vision_fresh(now) and self.vision_threat != "NONE":
+        # 记忆对手高频来剑方位（仅统计正在挥动中的真实威胁，防静物背景污染防守偏好）
+        if self._vision_fresh(now) and self.vision_threat_active and self.vision_threat != "NONE":
             self.bandit.record_opp_threat(self.vision_threat)
 
         rng = self._agent_rng
@@ -3005,7 +3005,7 @@ class OnboardDuelEngine(Node):
             td = max(1.06, min(1.12, dist))
             raw_goal = (peer_pose_xy[0] - td * ux, peer_pose_xy[1] - td * uy)
         elif st == "counter":
-            raw_goal = (peer_pose_xy[0] - 1.06 * ux, peer_pose_xy[1] - 1.06 * uy)
+            raw_goal = (peer_pose_xy[0] - 1.07 * ux, peer_pose_xy[1] - 1.07 * uy)
         elif st == "sidestep_escape":
             raw_goal = (
                 0.55 * self.mid[0] + 0.45 * (peer_pose_xy[0] - 1.12 * ux) + self._agent_escape_side * 0.42 * lx,
@@ -3201,18 +3201,18 @@ class OnboardDuelEngine(Node):
             d_ab_torso, d_ab_shield = self._sword_target_metrics(pa, a_sw_pose, pb, b_sh_pose)
             d_ba_torso, d_ba_shield = self._sword_target_metrics(pb, b_sw_pose, pa, a_sh_pose)
             a_reach = a_stk and err_a <= 23.0 and (
-                d_ab_torso <= 0.45
-                or d_ab_shield <= 0.22
-                or (a_sw_pose in ("SWEEP_RIGHT", "CROSS_SLASH_R") and dist <= 1.10)
+                d_ab_torso <= 0.47
+                or d_ab_shield <= 0.24
+                or (a_sw_pose in ("SWEEP_RIGHT", "CROSS_SLASH_R") and dist <= 1.12)
             )
             b_reach = b_stk and err_b <= 23.0 and (
-                d_ba_torso <= 0.45
-                or d_ba_shield <= 0.22
-                or (b_sw_pose in ("SWEEP_RIGHT", "CROSS_SLASH_R") and dist <= 1.10)
+                d_ba_torso <= 0.47
+                or d_ba_shield <= 0.24
+                or (b_sw_pose in ("SWEEP_RIGHT", "CROSS_SLASH_R") and dist <= 1.12)
             )
 
             if (a_stk or b_stk) and dist <= 1.18 and (now - self.last_clash_at >= 1.25):
-                if a_imp or b_imp or (dist <= 1.14 and (a_reach or b_reach)):
+                if a_imp or b_imp or (dist <= 1.16 and (a_reach or b_reach)):
                     was_block = False
                     winner = ""
                     if a_stk and b_stk:
@@ -3221,8 +3221,8 @@ class OnboardDuelEngine(Node):
                         elif (b_sw_imp or b_blk) and not (a_sw_imp or a_blk):
                             winner, was_block, desc = B, False, "⚔️ 双剑对拼 B 抢先命中 +1"
                         else:
-                            adv_a = (0.46 - d_ab_torso) - 0.007 * err_a
-                            adv_b = (0.46 - d_ba_torso) - 0.007 * err_b
+                            adv_a = (0.48 - d_ab_torso) - 0.007 * err_a
+                            adv_b = (0.48 - d_ba_torso) - 0.007 * err_b
                             if abs(adv_a - adv_b) <= 0.025:
                                 winner, was_block, desc = "", True, "⚡ 双剑交击火星四溅（平手格开）"
                             else:

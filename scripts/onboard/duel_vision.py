@@ -332,22 +332,27 @@ class VisionTracker:
 
     def _detect_orange(self, b: np.ndarray, g: np.ndarray, r: np.ndarray, hsv: np.ndarray) -> dict:
         mask = (
-            (r - b >= 14)
-            & (r - g >= 4)
+            (r - b >= 18)
+            & (r - g >= 12)
             & (hsv[:, :, 0] >= 4)
-            & (hsv[:, :, 0] <= 30)
-            & (hsv[:, :, 2] >= 110)
+            & (hsv[:, :, 0] <= 28)
+            & (hsv[:, :, 1] >= 95)
+            & (hsv[:, :, 2] >= 95)
         ).astype(np.uint8) * 255
-        mask[: int(0.20 * self.height), :] = 0
+        mask[: int(0.24 * self.height), :] = 0
         closed = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, _KERNEL_CLOSE)
         contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         best = None
-        best_area = 16.0
+        best_area = 28.0
         for c in contours:
             area = float(cv2.contourArea(c))
-            if area >= best_area:
+            if area < best_area:
+                continue
+            x, y, w, h = cv2.boundingRect(c)
+            elong = max(w, h) / max(1.0, float(min(w, h)))
+            if elong >= 1.35 or area >= 90.0:
                 best_area = area
-                best = cv2.boundingRect(c)
+                best = (x, y, w, h)
         if best is None:
             return {"ok": False, "cx": 0.0, "cy": 0.0, "area": 0.0, "bbox": None}
         return self._det_from_bbox(best_area, best)
