@@ -108,6 +108,7 @@ SA_RAW_HARD_STOP_M = 0.46
 SA_RAW_SLOW_M = 0.56
 SA_RAW_INTRUSION_M = 0.40
 SA_SCAN_TIMEOUT_S = 0.65
+SA_SCAN_ESTOP_S = 4.50
 SA_POSE_TIMEOUT_S = 0.75
 SA_MIN_FIT_PCT = 55.0
 SA_FIT_DRIFT_GRACE_S = 1.5
@@ -3673,8 +3674,14 @@ class OnboardDuelEngine(Node):
             if self.bridge_fault:
                 self._enter_estop(f"{self.robot_id} 桥接故障: {self.bridge_fault}", broadcast_peer=True)
                 return
+            if now - self.scan_rx_at > SA_SCAN_ESTOP_S:
+                self._enter_estop(f"激光雷达数据中断(>{SA_SCAN_ESTOP_S:.1f}s)，安全急停", broadcast_peer=True)
+                return
             if now - self.scan_rx_at > SA_SCAN_TIMEOUT_S:
-                self._enter_estop(f"激光雷达数据中断(>{SA_SCAN_TIMEOUT_S:.2f}s)，安全急停", broadcast_peer=True)
+                self._agent_striking = False
+                self.smoothed_vel = STOP
+                self._send_vel(STOP)
+                self.safety_guard = "雷达闪断重连中·底盘刹停保护"
                 return
             if now - self.status_rx_at > SA_POSE_TIMEOUT_S:
                 self._enter_estop(f"定位/里程计超时(>{SA_POSE_TIMEOUT_S:.2f}s)，安全急停", broadcast_peer=True)
@@ -3825,8 +3832,14 @@ class OnboardDuelEngine(Node):
                 self._enter_estop("Wi-Fi 对端心跳超时，双车自动停机", broadcast_peer=True)
                 return
             if self.map_free:
+                if now - self.scan_rx_at > SA_SCAN_ESTOP_S:
+                    self._enter_estop(f"激光雷达数据中断(>{SA_SCAN_ESTOP_S:.1f}s)，安全急停", broadcast_peer=True)
+                    return
                 if now - self.scan_rx_at > SA_SCAN_TIMEOUT_S:
-                    self._enter_estop(f"激光雷达数据中断(>{SA_SCAN_TIMEOUT_S:.2f}s)，安全急停", broadcast_peer=True)
+                    self._agent_striking = False
+                    self.smoothed_vel = STOP
+                    self._send_vel(STOP)
+                    self.safety_guard = "雷达闪断重连中·底盘刹停保护"
                     return
                 if now - self.status_rx_at > SA_POSE_TIMEOUT_S:
                     self._enter_estop(f"里程计超时(>{SA_POSE_TIMEOUT_S:.2f}s)，安全急停", broadcast_peer=True)

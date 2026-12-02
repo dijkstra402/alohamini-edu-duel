@@ -65,18 +65,20 @@ if [ "$ENABLE_VISION" = "1" ] && [ -f "$ONBOARD_DIR/duel_vision.py" ]; then
   fi
 fi
 
-# 2. 自愈本机激光雷达与 IMU 传感器容器（与本机控制栈共用同一个 ROS_DOMAIN_ID，走 lo 直连零延迟）
-REAL_LIDAR=$(readlink -f /dev/lidar_c1)
-REAL_IMU=$(readlink -f /dev/imu_usb)
-CUR_DEV=$(sudo docker inspect --format '{{range .HostConfig.Devices}}{{.PathOnHost}}={{.PathInContainer}} {{end}}' alohamini-edu-sensors 2>/dev/null || true)
+# 2. 自愈本机激光雷达与 IMU 传感器容器（挂载动态 /dev + cgroup 串口白名单，免疫运动 EMI 导致的 ttyUSB1->ttyUSB2 重枚举断连）
+CUR_BINDS=$(sudo docker inspect --format '{{range .HostConfig.Binds}}{{.}} {{end}}' alohamini-edu-sensors 2>/dev/null || true)
 CUR_DOM=$(sudo docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' alohamini-edu-sensors 2>/dev/null | grep '^ROS_DOMAIN_ID=' | cut -d= -f2 || true)
 CUR_DDS=$(sudo docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' alohamini-edu-sensors 2>/dev/null | grep '^CYCLONEDDS_URI=' || true)
 IS_UP=$(sudo docker inspect --format '{{.State.Running}}' alohamini-edu-sensors 2>/dev/null || echo false)
-if [ "$IS_UP" != "true" ] || [ "$CUR_DOM" != "$ROS_DOMAIN_ID" ] || [[ "$CUR_DDS" != *"MaxAutoParticipantIndex>64"* ]] || [[ "$CUR_DEV" != *"${REAL_LIDAR}=/dev/lidar_c1"* ]] || [[ "$CUR_DEV" != *"${REAL_IMU}=/dev/imu_usb"* ]]; then
-  log "重建本机传感器容器 (domain=$ROS_DOMAIN_ID, lidar=$REAL_LIDAR, imu=$REAL_IMU)..."
+if [ "$IS_UP" != "true" ] || [ "$CUR_DOM" != "$ROS_DOMAIN_ID" ] || [[ "$CUR_DDS" != *"MaxAutoParticipantIndex>64"* ]] || [[ "$CUR_BINDS" != *"/dev:/dev"* ]]; then
+  REAL_LIDAR=$(readlink -f /dev/lidar_c1 2>/dev/null || echo /dev/lidar_c1)
+  REAL_IMU=$(readlink -f /dev/imu_usb 2>/dev/null || echo /dev/imu_usb)
+  log "重建本机传感器容器 (动态 /dev 热插拔映射, domain=$ROS_DOMAIN_ID, lidar=$REAL_LIDAR, imu=$REAL_IMU)..."
   sudo docker rm -f alohamini-edu-sensors >/dev/null 2>&1 || true
   sudo docker run -d --name alohamini-edu-sensors --network host \
-    --device "${REAL_LIDAR}:/dev/lidar_c1" --device "${REAL_IMU}:/dev/imu_usb" \
+    -v /dev:/dev \
+    --device-cgroup-rule='c 188:* rmw' \
+    --device-cgroup-rule='c 166:* rmw' \
     -e "ROS_DOMAIN_ID=${ROS_DOMAIN_ID}" -e ROS_LOCALHOST_ONLY=0 -e RMW_IMPLEMENTATION=rmw_cyclonedds_cpp \
     -e "CYCLONEDDS_URI=${CYCLONE}" \
     alohamini-edu-sensors:jazzy ros2 launch alohamini_sensors sensors.launch.py >/dev/null
