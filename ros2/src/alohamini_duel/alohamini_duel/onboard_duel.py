@@ -63,6 +63,7 @@ from .live_match import (
     FEINT_2_SPAN,
     LEFT_ARM_JOINTS,
     LEFT_ARM_POSES,
+    LEFT_SHIELD_PITCH_OFFSET,
     LEFT_SHIELD_ROLL_OFFSET,
     LEFT_SWORD_POSES,
     LUNGE_DIST,
@@ -73,6 +74,7 @@ from .live_match import (
     RIGHT_ARM_JOINTS,
     RIGHT_ARM_POSES,
     RIGHT_SHIELD_POSES,
+    shield_pose_targets,
     SELF_HOOK_DETECT_DIST_M,
     SELF_HOOK_DETECT_DX_M,
     SELF_HOOK_PREVENT_DIST_M,
@@ -1725,10 +1727,7 @@ class OnboardDuelEngine(Node):
             right_t = RIGHT_SHIELD_POSES[shield_pose]
         else:
             right_t = (*RIGHT_ARM_POSES[sword_pose][:5], 0.0)
-            left_t = LEFT_ARM_POSES[shield_pose]
-            roll_off = LEFT_SHIELD_ROLL_OFFSET.get(self.robot_id, 0.0)
-            if roll_off != 0.0:
-                left_t = (*left_t[:5], left_t[5] + roll_off)
+            left_t = shield_pose_targets(self.robot_id, shield_pose)
             if shield_pose not in (
                 "REST",
                 "SHIELD_WIDE",
@@ -1743,9 +1742,7 @@ class OnboardDuelEngine(Node):
                 blade_d, wrist_dx = sword_shield_clearance_m(right_t, left_t)
                 if blade_d < SELF_HOOK_PREVENT_DIST_M or wrist_dx < SELF_HOOK_PREVENT_DX_M:
                     shield_pose = "BLOCK_LEFT"
-                    left_t = LEFT_ARM_POSES[shield_pose]
-                    if roll_off != 0.0:
-                        left_t = (*left_t[:5], left_t[5] + roll_off)
+                    left_t = shield_pose_targets(self.robot_id, shield_pose)
         if not force and self._last_arms == (sword_pose, shield_pose):
             return
         now = time.monotonic()

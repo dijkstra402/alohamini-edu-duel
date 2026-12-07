@@ -155,6 +155,28 @@ LEFT_ARM_POSES = {
 }
 # 实测 A 车 arm_left_wrist_roll 标定零点与 B 车相差 1036 ticks (~91°)，加 -1.50 rad 偏置使两车举盾均竖直正对对手
 LEFT_SHIELD_ROLL_OFFSET = {A: -1.50, B: 0.0}
+# 实测 B 车（犀牛派）持盾左腕在 +0.10~+0.18 rad 下受盾牌自重略前倾，实战盾姿叠加 -0.30 rad（~17°）使盾面微仰承接下劈
+LEFT_SHIELD_PITCH_OFFSET = {A: 0.0, B: -0.30}
+_SHIELD_PITCH_EXEMPT_POSES = frozenset({
+    "REST",
+    "UNHOOK_SHIELD",
+    "SHIELD_BOW",
+    "SHIELD_SALUTE",
+    "SHIELD_VICTORY",
+    "SHIELD_VICTORY_R",
+    "SHIELD_SKY_RAISE",
+})
+
+
+def shield_pose_targets(robot_id: str, shield_pose: str) -> tuple[float, float, float, float, float, float]:
+    """返回适配对应车辆标定零点与盾面仰角的左臂目标关节角。"""
+    base = LEFT_ARM_POSES[shield_pose]
+    roll_off = LEFT_SHIELD_ROLL_OFFSET.get(robot_id, 0.0)
+    pitch_off = 0.0 if shield_pose in _SHIELD_PITCH_EXEMPT_POSES else LEFT_SHIELD_PITCH_OFFSET.get(robot_id, 0.0)
+    if roll_off == 0.0 and pitch_off == 0.0:
+        return base
+    wf = max(-0.38, min(1.25, float(base[3]) + pitch_off))
+    return (base[0], base[1], base[2], wf, base[4], base[5] + roll_off)
 
 # B 车（shield_b）：左臂直装剑持剑进攻（4号舵机 left_wrist_flex 主导 -1.10→+1.25 约135°大下劈）+ 右臂格挡防反（双腕 wrist_roll=0.0）
 LEFT_SWORD_POSES = {

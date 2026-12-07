@@ -772,6 +772,23 @@ def test_live_match_stall_detector_and_honest_clash_scoring():
     assert evaluate_clash(1.40, 0.12, 30.0, 0.30, False) == ("进攻受阻（未接敌）", None)
 
 
+def test_rhinopi_shield_pitch_offset_tilts_combat_poses_upward():
+    pytest.importorskip("rclpy", reason="需要项目的 ROS 2 运行环境")
+    from alohamini_duel.arena import ROBOT_IDS
+    from alohamini_duel.live_match import LEFT_ARM_POSES, shield_pose_targets
+
+    a_id, b_id = ROBOT_IDS
+    for sh_pose in ("GUARD", "SHIELD_FORTRESS", "BLOCK_LEFT", "BLOCK_HIGH", "SHIELD_COUNTER_PUSH"):
+        qa = shield_pose_targets(a_id, sh_pose)
+        qb = shield_pose_targets(b_id, sh_pose)
+        assert qb[3] < qa[3], f"{sh_pose}: expected B wrist_flex < A for upward tilt"
+        assert qb[3] >= -0.38
+        assert qa[5] == pytest.approx(LEFT_ARM_POSES[sh_pose][5] - 1.50)
+        assert qb[5] == pytest.approx(LEFT_ARM_POSES[sh_pose][5])
+    assert shield_pose_targets(b_id, "REST") == LEFT_ARM_POSES["REST"]
+    assert shield_pose_targets(b_id, "SHIELD_BOW") == LEFT_ARM_POSES["SHIELD_BOW"]
+
+
 def test_expanded_combos_pose_integrity_and_policy_diversity():
     pytest.importorskip("rclpy", reason="需要项目的 ROS 2 运行环境")
     import random
