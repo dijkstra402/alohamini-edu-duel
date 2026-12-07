@@ -283,7 +283,10 @@ exec python3 -u -m alohamini_duel.onboard_duel \
   --arms ${EXTRA_DUEL_ARGS}" >/dev/null
 
 log "等待端侧引擎 HTTP API (127.0.0.1:${HTTP_PORT:-8765}) 就绪..."
-for _ in $(seq 1 40); do
+# 冷启动（开机后 CPU 负载高、colcon overlay 首次加载）时引擎可能需要 60~120 s 才开放 HTTP，
+# 原先仅等 20 s 会让 systemd 误判失败；改为最多等待 HTTP_WAIT_S（默认 180 s）
+HTTP_WAIT_S="${HTTP_WAIT_S:-180}"
+for _ in $(seq 1 $((HTTP_WAIT_S * 2))); do
   if curl -fsS "http://127.0.0.1:${HTTP_PORT:-8765}/status" >/dev/null 2>&1; then
     log "端侧控制栈与博弈引擎全部就绪！"
     exit 0

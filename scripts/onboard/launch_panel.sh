@@ -49,12 +49,19 @@ if [ -z "${DISPLAY:-}" ] || ! display_ready "$DISPLAY"; then
   fi
 fi
 
+PANEL_SCRIPT="$ONBOARD_DIR/duel_panel.py"
 PANEL_PY=""
-# AidLux (Ubuntu 22.04 Tk 8.6.12) 的系统 /usr/bin/python3 在 create_polygon(..., smooth=True) 处会 SIGSEGV，
-# 因此 AidLux 上优先使用 conda 环境的 Tk；树莓派上优先选择系统 Python3（自带 Xft/Noto CJK 矢量字体支持）。
 if [ -x /usr/local/bin/aidluxctl ]; then
-  cands=("$HOME/miniconda3/envs/alohamini_host/bin/python" "/usr/bin/python3" "python3")
+  if [ -f "$ONBOARD_DIR/duel_panel_rhino.py" ]; then
+    # 犀牛派专属优化版已过滤 Noto Color Emoji，可安全使用系统 Python3 的 Xft/Noto Sans CJK SC 矢量字体
+    PANEL_SCRIPT="$ONBOARD_DIR/duel_panel_rhino.py"
+    cands=("/usr/bin/python3" "python3" "$HOME/miniconda3/envs/alohamini_host/bin/python")
+  else
+    # 原版 duel_panel.py 含高区彩色 Emoji，AidLux libxft2 2.3.4 下系统 Tk 会 SIGSEGV，回退 conda Tk
+    cands=("$HOME/miniconda3/envs/alohamini_host/bin/python" "/usr/bin/python3" "python3")
+  fi
 else
+  # 树莓派 5 保持原版 duel_panel.py 与既有 Python 优先级不变
   cands=("/usr/bin/python3" "python3" "$HOME/miniconda3/envs/alohamini_host/bin/python")
 fi
 for cand in "${cands[@]}"; do
@@ -67,7 +74,7 @@ for cand in "${cands[@]}"; do
 done
 [ -n "$PANEL_PY" ] || PANEL_PY="/usr/bin/python3"
 
-OLD_PIDS=$(ps -eo pid,args | awk -v me="$$" -v par="$PPID" '/duel_panel\.py/ && $1 != me && $1 != par && $0 !~ /awk/ {print $1}')
+OLD_PIDS=$(ps -eo pid,args | awk -v me="$$" -v par="$PPID" '/duel_panel(_rhino)?\.py/ && $1 != me && $1 != par && $0 !~ /awk/ {print $1}')
 [ -n "$OLD_PIDS" ] && kill $OLD_PIDS 2>/dev/null || true
 
-exec "$PANEL_PY" "$ONBOARD_DIR/duel_panel.py" --fullscreen "$@"
+exec "$PANEL_PY" "$PANEL_SCRIPT" --fullscreen "$@"

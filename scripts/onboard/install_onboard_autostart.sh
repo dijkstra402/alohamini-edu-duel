@@ -51,11 +51,15 @@ sudo tee "$SERVICE_FILE" >/dev/null << EOF
 Description=AlohaMini Onboard Fencing Control Stack
 After=network.target docker.service
 Wants=docker.service
+StartLimitIntervalSec=900
+StartLimitBurst=5
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-TimeoutStartSec=240
+TimeoutStartSec=480
+Restart=on-failure
+RestartSec=15
 User=$RUN_USER
 WorkingDirectory=$ONBOARD_DIR
 Environment=HOME=$USER_HOME
@@ -71,10 +75,32 @@ EOF
 
 sudo systemctl daemon-reload
 sudo systemctl enable alohamini-duel-onboard.service
+
+# 4. systemd 服务：宿主机面板唤醒守护（手机网页点「唤醒屏幕」时立即拉起/置顶触屏面板）
+WATCHDOG_FILE="/etc/systemd/system/alohamini-panel-watchdog.service"
+sudo tee "$WATCHDOG_FILE" >/dev/null << EOF
+[Unit]
+Description=AlohaMini Touch Panel Wakeup Watchdog
+After=network.target
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=2
+Environment=ONBOARD_DIR=$ONBOARD_DIR
+ExecStart=/usr/bin/python3 $ONBOARD_DIR/panel_watchdog.py
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now alohamini-panel-watchdog.service
 if systemctl list-unit-files | grep -q '^desktop-auto-start\.service'; then
   sudo systemctl enable desktop-auto-start.service || true
 fi
 
 echo "[install_onboard_autostart] 已配置开机自启："
 echo "  - systemd: alohamini-duel-onboard.service (User=$RUN_USER, WAIT_FOR_WIFI=45s)"
+echo "  - systemd: alohamini-panel-watchdog.service (root -> $RUN_USER display wakeup)"
 echo "  - desktop: $USER_HOME/.config/autostart/alohamini-duel-panel.desktop"
