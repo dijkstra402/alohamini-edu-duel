@@ -8,13 +8,18 @@ ONBOARD_DIR="${ONBOARD_DIR:-/home/pi5/alohamini-duel-onboard}"
 PI_PASS="${PI_PASS:-123456}"
 STACK_NAME="alohamini-duel-onboard"
 
-# 1. 立刻向对端广播 5 帧 UDP 急停信号
-python3 - "${ROBOT_ID:-sword_a}" "${DEFAULT_PEER_IP:-}" "${DUEL_UDP_PORT:-5595}" << 'PY' >/dev/null 2>&1 || true
+# 1. 立刻向对端广播 5 帧 UDP 急停信号（reason 注明来源：systemd 停服务/重启/关机 或 面板/手动）
+if [ -n "${SERVICE_RESULT:-}" ]; then  # 仅 systemd ExecStop/ExecStopPost 会设置（面板经 systemd-run 启动也不会有）
+  ESTOP_REASON="${1:-$(hostname) 服务停止/重启/关机(systemd ExecStop)}"
+else
+  ESTOP_REASON="${1:-$(hostname) 本地急停脚本(触屏面板或手动)}"
+fi
+python3 - "${ROBOT_ID:-sword_a}" "${DEFAULT_PEER_IP:-}" "${DUEL_UDP_PORT:-5595}" "$ESTOP_REASON" << 'PY' >/dev/null 2>&1 || true
 import json, socket, sys
-rid, peer, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
+rid, peer, port, reason = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-raw = json.dumps({"t": "estop", "rid": rid, "reason": "本地急停脚本触发"}).encode()
+raw = json.dumps({"t": "estop", "rid": rid, "reason": reason}, ensure_ascii=False).encode()
 for _ in range(5):
     if peer:
         try: s.sendto(raw, (peer, port))

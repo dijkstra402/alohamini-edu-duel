@@ -601,6 +601,31 @@ class AdaptivePolicy:
         return {k: int(round(100.0 * v / tot)) for k, v in self.opp_threats.items()}
 
 
+def _peer_estop_text(peer_id: str, msg: dict, kind: str) -> str:
+    """对端 UDP 急停文案：附带对端上报的真实原因，避免一律显示「广播急停」而无法溯源。"""
+    peer_reason = str(msg.get("reason", "") or "").strip()[:120]
+    return f"收到 {peer_id} {kind}：{peer_reason}" if peer_reason else f"收到 {peer_id} {kind}"
+
+
+def _http_client_tag(client_ip: str, user_agent: str) -> str:
+    """HTTP 控制请求来源标签：IP + 简化 UA（区分手机网页 / Mac 浏览器 / curl / 面板脚本）。"""
+    ua = str(user_agent or "")
+    low = ua.lower()
+    if not ua:
+        kind = "无UA"
+    elif low.startswith("curl"):
+        kind = "curl"
+    elif low.startswith("python-urllib") or low.startswith("python-requests"):
+        kind = "python脚本/面板"
+    elif "iphone" in low or "android" in low or "mobile" in low:
+        kind = "手机浏览器"
+    elif "macintosh" in low or "windows" in low or "x11" in low:
+        kind = "电脑浏览器"
+    else:
+        kind = ua[:32]
+    return f"HTTP {client_ip} {kind}"
+
+
 def _detect_subnet_broadcast() -> str:
     """获取本机活动网卡的 /24 广播地址（无外网流量，断网自动返回空串）。"""
     try:
@@ -1068,6 +1093,7 @@ class OnboardDuelEngine(Node):
         self._bridge_fault_since: float = -math.inf
         self._volt_hist: deque[float] = deque(maxlen=5)
         self._temp_hist: deque[float] = deque(maxlen=5)
+        self._estop_log: deque[dict] = deque(maxlen=12)
         self._opp_lost_since: float = -math.inf
         self.safety_guard: str = "6层硬安全护盾就绪"
         self.peer_opp_ok = False
@@ -1902,17 +1928,19 @@ class OnboardDuelEngine(Node):
                         self._on_peer_sa_stop(str(msg.get("kind", "estop")), str(msg.get("reason", "对端停止")))
                 elif mtype == "estop" and self.phase in ("COUNTDOWN", "ARMING", "RAISING", "FIGHTING", "CELEBRATING", "STOWING"):
                     self._enter_estop(
-                        f"收到 {self.peer_id} 联动急停信号",
+                        _peer_estop_text(self.peer_id, msg, "联动急停信号"),
                         broadcast_peer=False,
                         keep_auto_loop=bool(msg.get("keep_al", False)),
+                        source=f"UDP {addr[0]}",
                     )
                 continue
             self.peer_rx_at = now
             if mtype == "estop":
                 self._enter_estop(
-                    f"收到 {self.peer_id} 广播急停信号",
+                    _peer_estop_text(self.peer_id, msg, "广播急停信号"),
                     broadcast_peer=False,
                     keep_auto_loop=bool(msg.get("keep_al", False)),
+                    source=f"UDP {addr[0]}",
                 )
             elif mtype == "auto_loop":
                 self._apply_auto_loop_flag(bool(msg.get("enabled", False)), now)
@@ -2423,7 +2451,7 @@ class OnboardDuelEngine(Node):
             self._compute_local_reloc_modes(self._reloc_req_id)
         return {"ok": True, "message": "本机已就绪"}
 
-    def trigger_cancel(self) -> dict:
+    def trigger_cancel(self, source: str = "") -> dict:
         was_countdown = False
         with self.lock:
             if self.phase in ("READY_WAIT", "LOCALIZING", "COUNTDOWN", "FINISHED", "ESTOP", "ERROR"):
@@ -2439,7 +2467,7 @@ class OnboardDuelEngine(Node):
         if self.standalone and was_countdown:
             self._broadcast_sa_stop("cancel", f"{self.robot_id} 取消倒计时")
             return {"ok": True, "message": "已同步取消双车倒计时"}
-        return self.trigger_estop("用户取消，执行安全急停")
+        return self.trigger_estop("战斗中收到 /cancel，执行安全急停", source=source)
 
     def _apply_auto_loop_flag(self, enabled: bool, now: float) -> None:
         with self.lock:
@@ -2536,16 +2564,35 @@ class OnboardDuelEngine(Node):
             )
         return {"ok": True, "message": "已发起双车 3 秒同步开战"}
 
-    def trigger_estop(self, reason: str = "屏幕急停按钮触发") -> dict:
-        self._enter_estop(reason, broadcast_peer=True)
+    def trigger_estop(self, reason: str = "", source: str = "") -> dict:
+        # 未注明原因的调用（如 curl -X POST /estop）不得再冒充「屏幕急停按钮」
+        self._enter_estop(str(reason or "").strip() or "HTTP /estop 未注明原因", broadcast_peer=True, source=source)
         return {"ok": True, "message": "已执行双车急停"}
+
+    def _record_estop(self, reason: str) -> None:
+        """急停取证：每次进入 ESTOP 都打印到容器日志并保留最近 12 条（/status.estop_log）。"""
+        try:
+            entry = {
+                "t": time.strftime("%Y-%m-%d %H:%M:%S%z"),
+                "phase": str(self.phase),
+                "reason": str(reason)[:200],
+            }
+            if not hasattr(self, "_estop_log"):
+                self._estop_log = deque(maxlen=12)
+            self._estop_log.append(entry)
+            print(f"[ESTOP] {entry['t']} phase={entry['phase']} reason={entry['reason']}", flush=True)
+        except Exception:
+            pass
 
     def set_arms_enabled(self, enabled: bool) -> dict:
         with self.lock:
             self.arms_enabled = bool(enabled)
         return {"ok": True, "arms_enabled": self.arms_enabled}
 
-    def _enter_estop(self, reason: str, *, broadcast_peer: bool, keep_auto_loop: bool = False):
+    def _enter_estop(self, reason: str, *, broadcast_peer: bool, keep_auto_loop: bool = False, source: str = ""):
+        if source:
+            reason = f"{reason}（来源 {source}）"
+        self._record_estop(reason)
         self._local_disable_now()
         with self.lock:
             self.local_ready = False
@@ -4275,6 +4322,7 @@ class OnboardDuelEngine(Node):
                     "motion_enabled": self.actuator_enabled,
                     "actuator_enabled": self.actuator_enabled,
                     "show_panel_seq": self._show_panel_seq,
+                    "estop_log": list(getattr(self, "_estop_log", ()))[-8:],
                     "last_event": self.last_event,
                     "error_msg": self.error_msg,
                 }
@@ -4371,6 +4419,7 @@ class OnboardDuelEngine(Node):
                 ),
                 "auto_loop_wait_reason": self._auto_loop_wait_reason if (self.auto_loop_enabled and self.phase == "FINISHED") else "",
                 "show_panel_seq": self._show_panel_seq,
+                "estop_log": list(getattr(self, "_estop_log", ()))[-8:],
                 "last_event": self.last_event,
                 "error_msg": self.error_msg,
             }
@@ -4473,7 +4522,7 @@ body{margin:0;padding:12px;background:var(--bg);color:var(--txt);font-family:-ap
   <canvas id="arena_cv" class="map-cv" width="320" height="320"></canvas>
 </div>
 
-<button id="btn_estop" class="btn btn-estop" onclick="post('/estop',{reason:'手机网页急停触发'})">■ 紧急停止 (E-STOP)</button>
+<button id="btn_estop" class="btn btn-estop" onclick="post('/estop',{reason:'网页 E-STOP 按钮'})">■ 紧急停止 (E-STOP)</button>
 <button id="btn_start" class="btn btn-start" onclick="onStart()">▶ 一键双车同步开战</button>
 <button id="btn_loop" class="btn btn-loop" onclick="toggleLoop()">🔁 展厅自动循环：关闭</button>
 <button id="btn_show_panel" class="btn btn-loop" style="border-color:#38bdf8;color:#e0f2fe" onclick="post('/show_panel',{})">🖥 一键唤醒 AB 屏幕界面</button>
@@ -4609,7 +4658,7 @@ async function post(p,b){
 function onStart(){
   const ph=st?st.phase:'IDLE';
   if(ph==='COUNTDOWN'||ph==='READY_WAIT'||ph==='LOCALIZING'){post('/cancel',{});}
-  else if(ph==='ARMING'||ph==='RAISING'||ph==='FIGHTING'||ph==='CELEBRATING'||ph==='STOWING'){post('/estop',{reason:'手机网页紧急停止'});}
+  else if(ph==='ARMING'||ph==='RAISING'||ph==='FIGHTING'||ph==='CELEBRATING'||ph==='STOWING'){post('/estop',{reason:'网页主按钮(博弈进行中)急停'});}
   else{post('/start_both',{});}
 }
 function toggleLoop(){post('/auto_loop',{enabled:!(st&&st.auto_loop_enabled)});}
@@ -4691,6 +4740,12 @@ def _start_http_server(engine: OnboardDuelEngine, port: int):
             except (ConnectionError, TimeoutError, OSError):
                 pass
 
+        def _client_tag(self) -> str:
+            try:
+                return _http_client_tag(self.client_address[0], self.headers.get("User-Agent", ""))
+            except Exception:
+                return "HTTP 未知来源"
+
         def _reply(self, code: int, body: dict):
             raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
@@ -4757,9 +4812,9 @@ def _start_http_server(engine: OnboardDuelEngine, port: int):
             elif path == "/start_both":
                 self._reply(200, engine.trigger_start_both())
             elif path == "/cancel":
-                self._reply(200, engine.trigger_cancel())
+                self._reply(200, engine.trigger_cancel(source=self._client_tag()))
             elif path == "/estop":
-                self._reply(200, engine.trigger_estop(str(body.get("reason", "屏幕急停按钮触发"))))
+                self._reply(200, engine.trigger_estop(str(body.get("reason", "") or ""), source=self._client_tag()))
             elif path == "/reloc":
                 self._reply(200, engine.trigger_reloc())
             elif path == "/arms":
