@@ -723,6 +723,11 @@ def test_geometry_stops_at_wall_and_when_lateral_motion_closes_gap(arena):
     arbiter.submit("duel", BodyVelocity(0.0, 0.1, 0), 0)
     close_peer = PeerState("会话", 1, (1.45, 2.36, 0), 0, 0)
     assert arbiter.select(POSE_A, close_peer, 0.0) == STOP
+    # 即使过冲跌破 0.70m，显式后退脱离速度也必须放行
+    very_close_peer = PeerState("会话", 1, (1.45, 2.28, 0), 0, 0)
+    retreat = BodyVelocity(0.0, -0.1, 0)
+    arbiter.submit("duel", retreat, 0)
+    assert arbiter.select(POSE_A, very_close_peer, 0.0) == retreat
     arbiter.submit("duel", BodyVelocity(0.3, 0.3, 0), 0)
     command = arbiter.select(POSE_A, peer, 0.0)
     assert math.hypot(command.x_m_s, command.y_m_s) == pytest.approx(MAX_SPEED)
