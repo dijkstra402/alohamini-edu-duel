@@ -1223,6 +1223,7 @@ class OnboardDuelEngine(Node):
                 self.last_scan = msg
                 self.scan_rx_at = now
                 pose = self.local_pose
+                opp_pose_fit = self.peer_pose_ros or self.peer_pose_udp or self.lidar_opp_xy
             if self.map_free:
                 bx, by = scan_to_base_points(msg, stride=2)
                 r_all = np.hypot(bx, by)
@@ -1285,7 +1286,8 @@ class OnboardDuelEngine(Node):
             raw_min = float(np.min(r_e)) if len(r_e) >= 3 else math.inf
             if need_fit and pose is not None and self.map_data is not None:
                 self._last_fit_at = now
-                fit = round(wall_fit_ratio(self.map_data, pose, bx, by) * 100.0, 1)
+                ex_xy = opp_pose_fit[:2] if opp_pose_fit is not None else None
+                fit = round(wall_fit_ratio(self.map_data, pose, bx, by, exclude_xy=ex_xy) * 100.0, 1)
             else:
                 fit = None
             with self.lock:
@@ -2007,9 +2009,21 @@ class OnboardDuelEngine(Node):
             return
         self._reloc_done_id = req_id
         my_pose = msg.get(self.robot_id)
+        peer_pose_msg = msg.get(self.peer_id)
         if my_pose:
             self._publish_initial_pose(tuple(my_pose))
+            reloc_fit = None
             with self.lock:
+                sc = self.last_scan
+                md = self.map_data
+            if sc is not None and md is not None:
+                bx, by = scan_to_base_points(sc, stride=2)
+                ex_xy = tuple(peer_pose_msg[:2]) if peer_pose_msg else None
+                reloc_fit = round(wall_fit_ratio(md, tuple(my_pose), bx, by, exclude_xy=ex_xy) * 100.0, 1)
+            with self.lock:
+                if reloc_fit is not None:
+                    self.fit_pct = reloc_fit
+                self._last_fit_at = -math.inf
                 self._reloc_msg = f"重定位完成 (互见 A看B={msg.get('hab')}, B看A={msg.get('hba')})"
                 self.last_event = self._reloc_msg
                 if self.phase == "LOCALIZING":
@@ -2122,6 +2136,10 @@ class OnboardDuelEngine(Node):
             return
         self._reloc_done_id = req_id
         self._publish_initial_pose(pa)
+        reloc_fit = None
+        if self._reloc_local_data is not None and self.map_data is not None:
+            bx_l, by_l = self._reloc_local_data[2]
+            reloc_fit = round(wall_fit_ratio(self.map_data, pa, bx_l, by_l, exclude_xy=pb[:2]) * 100.0, 1)
         res = {
             "t": "reloc_result",
             "rid": self.robot_id,
@@ -2134,6 +2152,9 @@ class OnboardDuelEngine(Node):
         for _ in range(5):
             self._udp_send(res)
         with self.lock:
+            if reloc_fit is not None:
+                self.fit_pct = reloc_fit
+            self._last_fit_at = -math.inf
             self._reloc_msg = f"双车全图重定位完成 (互见 A看B={hab}, B看A={hba})"
             self.last_event = self._reloc_msg
             if self.phase == "LOCALIZING":
@@ -2369,13 +2390,14 @@ class OnboardDuelEngine(Node):
         with self.lock:
             peer_ok = (now - self.peer_rx_at < PEER_STALE_S) and self.peer_bridge_ok
             peer_online = self.peer_duel_online
-            fit_low = (not self.map_free) and (self.fit_pct < 75.0 or self.peer_fit_pct < 75.0)
+            my_fit, peer_fit = float(self.fit_pct), float(self.peer_fit_pct)
+            fit_low = (not self.map_free) and (my_fit < 68.0 or peer_fit < 68.0)
         if not peer_ok:
             return {"ok": False, "message": "对端车辆离线或桥接未就绪"}
         if not peer_online:
             return {"ok": False, "message": "对端车辆底盘未在线"}
         if fit_low:
-            return {"ok": False, "message": "定位拟合度不足，请先点击锁定对手"}
+            return {"ok": False, "message": f"定位拟合度不足(A {my_fit:.0f}% / B {peer_fit:.0f}% < 68%)，请先点击定位"}
         poses = self._get_poses()
         if poses is None:
             return {"ok": False, "message": "未锁定对手位姿，请先确认双车面对面或点击锁定对手"}

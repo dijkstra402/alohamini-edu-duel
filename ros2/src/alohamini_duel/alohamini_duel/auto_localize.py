@@ -86,7 +86,16 @@ def scan_to_base_points(scan: LaserScan, *, stride: int = 1, max_range: float = 
     return bx, by
 
 
-def wall_fit_ratio(map_data, pose, bx, by, *, tol_m: float = 0.12) -> float:
+def wall_fit_ratio(
+    map_data,
+    pose,
+    bx,
+    by,
+    *,
+    tol_m: float = 0.12,
+    exclude_xy: tuple[float, float] | None = None,
+    exclude_radius_m: float = 0.45,
+) -> float:
     if len(bx) == 0:
         return 0.0
     x, y, yaw = pose
@@ -101,6 +110,10 @@ def wall_fit_ratio(map_data, pose, bx, by, *, tol_m: float = 0.12) -> float:
         map_data["wall_dist_m"][np.clip(gy, 0, map_data["h"] - 1), np.clip(gx, 0, map_data["w"] - 1)],
         99.0,
     )
+    if exclude_xy is not None:
+        keep = np.hypot(wx - float(exclude_xy[0]), wy - float(exclude_xy[1])) > float(exclude_radius_m)
+        if int(np.sum(keep)) >= 20:
+            dists = dists[keep]
     return float(np.mean(dists <= tol_m))
 
 
