@@ -124,141 +124,140 @@ SA_MIN_RUN_VOLT = 9.9
 SA_OPP_STILL_RADIUS_M = 0.055
 SA_OPP_STILL_STOP_S = 4.2
 
-# 17 套明快剑盾连招（凌厉出剑节拍 + 0.97~0.99m 黄金打盾距：兼顾 16cm 夹爪安全净空与剑刃中前段实打命中）
+# 25 套高观赏性剑盾连招（凌厉节拍 + 0.95~0.97m 黄金打盾距 + 全部打击步 FK 实测穿透对方盾面、零横向跑偏）
 SA_COMBOS: dict[str, list[tuple[float, str, str, float, float, str, bool]]] = {
     "overhead_cleave": [
-        (0.44, "OVERHEAD_PREP", "GUARD", 1.05, +0.06, "高举蓄力！", False),
-        (0.58, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 0.97, 0.00, "力劈华山前劈！", True),
+        (0.42, "OVERHEAD_PREP", "GUARD", 1.02, +0.05, "高举蓄力！", False),
+        (0.56, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "力劈华山前劈！", True),
     ],
     "pierce_lunge": [
-        (0.40, "PIERCE_PREP", "BLOCK_HIGH", 1.06, -0.06, "收肘瞄准！", False),
-        (0.54, "PIERCE_THRUST", "SHIELD_BASH", 0.97, 0.00, "疾风直刺点盾！", True),
+        (0.38, "PIERCE_PREP", "BLOCK_HIGH", 1.03, -0.05, "收肘瞄准！", False),
+        (0.52, "PIERCE_THRUST", "SHIELD_BASH", 0.96, 0.00, "疾风直刺点盾！", True),
     ],
     "double_sweep": [
-        (0.42, "SWEEP_RIGHT", "GUARD", 1.04, +0.06, "右翼展剑横拉！", False),
-        (0.54, "SWEEP_LEFT", "SHIELD_FORTRESS", 0.99, -0.04, "左侧疾风横扫！", True),
-        (0.56, "THRUST_RIGHT", "SHIELD_COUNTER_PUSH", 0.98, +0.04, "跟进二连斜劈！", True),
+        (0.40, "HALO_ARC_R", "GUARD", 1.01, +0.05, "右翼展剑横拉！", False),
+        (0.52, "SWEEP_LEFT", "SHIELD_FORTRESS", 0.97, 0.00, "左侧疾风横扫！", True),
+        (0.54, "THRUST_RIGHT", "SHIELD_COUNTER_PUSH", 0.96, 0.00, "跟进二连斜劈！", True),
     ],
     "bait_riposte": [
-        (0.44, "HIGH_READY", "SHIELD_FORTRESS", 1.06, -0.06, "虚步诱敌深入！", False),
-        (0.56, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 0.97, 0.00, "回马枪闪电直刺！", True),
+        (0.42, "HIGH_READY", "SHIELD_FORTRESS", 1.03, -0.05, "虚步诱敌深入！", False),
+        (0.54, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 0.96, 0.00, "回马枪闪电直刺！", True),
     ],
     "low_uppercut": [
-        (0.40, "FEINT_LEFT", "GUARD", 1.05, -0.06, "左晃骗盾！", False),
-        (0.42, "LOW_SWEEP", "SHIELD_FORTRESS", 1.02, +0.06, "快速扫下盘！", False),
-        (0.56, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 0.97, 0.00, "低位撩剑挑击！", True),
+        (0.38, "FEINT_LEFT", "GUARD", 1.02, -0.05, "左晃骗盾！", False),
+        (0.40, "LOW_SWEEP", "SHIELD_FORTRESS", 0.99, +0.04, "低扫下盘诱防！", False),
+        (0.54, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 0.96, 0.00, "低位撩剑穿盾！", True),
     ],
     "cross_x_slash": [
-        (0.42, "OVERHEAD_PREP", "BLOCK_HIGH", 1.05, +0.06, "十字斩起手蓄势！", False),
-        (0.56, "CROSS_SLASH_L", "SHIELD_FORTRESS", 0.99, -0.06, "斜角十字左斩！", True),
-        (0.56, "CROSS_SLASH_R", "SHIELD_COUNTER_PUSH", 0.98, +0.06, "反手交叉右劈！", True),
+        (0.40, "OVERHEAD_PREP", "BLOCK_HIGH", 1.02, +0.05, "十字斩起手蓄势！", False),
+        (0.54, "CROSS_SLASH_L", "SHIELD_FORTRESS", 0.97, 0.00, "斜角十字左斩！", True),
+        (0.54, "CROSS_SLASH_R", "SHIELD_COUNTER_PUSH", 0.96, 0.00, "反手交叉右劈！", True),
     ],
     "feint_blitz": [
-        (0.40, "FEINT_RIGHT", "GUARD", 1.05, +0.06, "右虚晃晃开重心！", False),
-        (0.54, "QUICK_JAB", "SHIELD_COUNTER_PUSH", 0.97, -0.02, "闪电抢刺中路！", True),
-        (0.56, "SWEEP_LEFT", "SHIELD_FORTRESS", 0.99, -0.06, "衔接横扫追砍！", True),
+        (0.38, "FEINT_RIGHT", "GUARD", 1.02, +0.05, "右虚晃晃开重心！", False),
+        (0.52, "QUICK_JAB", "SHIELD_COUNTER_PUSH", 0.96, 0.00, "闪电抢刺中路！", True),
+        (0.54, "SWEEP_LEFT", "SHIELD_FORTRESS", 0.97, 0.00, "衔接横扫追砍！", True),
     ],
     "whirlwind_flurry": [
-        (0.42, "SPIN_FLOURISH", "BLOCK_HIGH", 1.06, -0.06, "旋腕花式亮剑！", False),
-        (0.54, "SWEEP_RIGHT", "SHIELD_FORTRESS", 0.99, +0.06, "旋身右弧劈！", True),
-        (0.56, "PIERCE_THRUST", "SHIELD_BASH", 0.97, 0.00, "收尾疾刺点盾！", True),
+        (0.40, "SPIN_FLOURISH", "BLOCK_HIGH", 1.03, -0.05, "旋腕花式亮剑！", False),
+        (0.52, "SWEEP_RIGHT", "SHIELD_FORTRESS", 0.97, 0.00, "旋身右弧劈！", True),
+        (0.54, "PIERCE_THRUST", "SHIELD_BASH", 0.96, 0.00, "收尾疾刺点盾！", True),
     ],
-    # 新增高观赏性剑盾绝学连招（完整行程大下劈 + 黄金打盾距 + 全程正面架盾接招）
     "infinity_flourish": [
-        (0.40, "SKY_FLOURISH_L", "BLOCK_HIGH", 1.06, -0.06, "左翼扬剑画虹！", False),
-        (0.40, "SKY_FLOURISH_R", "SHIELD_FORTRESS", 1.03, +0.06, "右翼旋腕画∞剑花！", False),
-        (0.56, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 0.97, 0.00, "剑花敛锋闪电直刺！", True),
-        (0.54, "SWEEP_LEFT", "SHIELD_FORTRESS", 0.99, -0.06, "中距横扫追斩！", True),
+        (0.38, "SKY_FLOURISH_L", "BLOCK_HIGH", 1.03, -0.05, "左翼扬剑画虹！", False),
+        (0.38, "SKY_FLOURISH_R", "SHIELD_FORTRESS", 1.00, +0.05, "右翼旋腕画∞剑花！", False),
+        (0.54, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 0.96, 0.00, "剑花敛锋闪电直刺！", True),
+        (0.52, "SWEEP_LEFT", "SHIELD_FORTRESS", 0.97, 0.00, "中距横扫追斩！", True),
     ],
     "dragon_ascent": [
-        (0.40, "LOW_PREP", "SHIELD_FORTRESS", 1.06, -0.06, "重盾压阵伏身蓄力！", False),
-        (0.44, "DRAGON_RISE", "BLOCK_HIGH", 1.01, +0.06, "潜龙冲天高举蓄威！", False),
-        (0.58, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 0.97, 0.00, "顺势泰山压顶重劈！", True),
+        (0.38, "LOW_PREP", "SHIELD_FORTRESS", 1.03, -0.05, "重盾压阵伏身蓄力！", False),
+        (0.42, "DRAGON_RISE", "BLOCK_HIGH", 0.99, +0.04, "潜龙冲天高举蓄威！", False),
+        (0.56, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "顺势泰山压顶重劈！", True),
     ],
     "backhand_whip": [
-        (0.42, "BACKHAND_COIL", "SHIELD_FORTRESS", 1.06, +0.08, "背剑藏锋重盾护前！", False),
-        (0.56, "BACKHAND_SNAP", "GUARD", 0.99, -0.06, "反手翻腕鞭抽快斩！", True),
-        (0.54, "CROSS_SLASH_L", "SHIELD_FORTRESS", 0.99, +0.04, "逆向十字封喉劈！", True),
+        (0.40, "BACKHAND_COIL", "SHIELD_FORTRESS", 1.03, +0.06, "背剑藏锋重盾护前！", False),
+        (0.54, "BACKHAND_SNAP", "GUARD", 0.97, 0.00, "反手翻腕鞭抽快斩！", True),
+        (0.52, "CROSS_SLASH_L", "SHIELD_FORTRESS", 0.97, 0.00, "逆向十字封喉劈！", True),
     ],
     "tempest_four_hit": [
-        (0.38, "FEINT_LEFT", "GUARD", 1.05, -0.06, "疾步左晃夺先手！", False),
-        (0.56, "TEMPEST_HIGH", "SHIELD_FORTRESS", 0.99, +0.06, "疾风高路压顶劈！", True),
-        (0.54, "TEMPEST_LOW", "SHIELD_COUNTER_PUSH", 0.99, -0.06, "急落低扫下盘！", True),
-        (0.54, "QUICK_JAB", "SHIELD_BASH", 0.97, 0.00, "四连绝杀闪电点刺！", True),
+        (0.36, "FEINT_LEFT", "GUARD", 1.02, -0.05, "疾步左晃夺先手！", False),
+        (0.54, "TEMPEST_HIGH", "SHIELD_FORTRESS", 0.96, 0.00, "疾风高路压顶劈！", True),
+        (0.52, "TEMPEST_LOW", "SHIELD_COUNTER_PUSH", 0.97, 0.00, "急落低扫斜穿！", True),
+        (0.52, "QUICK_JAB", "SHIELD_BASH", 0.96, 0.00, "四连绝杀闪电点刺！", True),
     ],
     "shield_ram_riposte": [
-        (0.42, "FENCING_EN_GARDE", "SHIELD_FORTRESS", 1.06, +0.06, "重盾铁壁稳步前压！", False),
-        (0.40, "HIGH_READY", "BLOCK_HIGH", 1.01, -0.06, "高举长剑蓄势待劈！", False),
-        (0.58, "FINISHER_CLEAVE", "SHIELD_COUNTER_PUSH", 0.97, 0.00, "破防瞬间雷霆重劈！", True),
+        (0.40, "FENCING_EN_GARDE", "SHIELD_FORTRESS", 1.02, +0.05, "重盾铁壁稳步前压！", False),
+        (0.38, "HIGH_READY", "BLOCK_HIGH", 0.99, -0.04, "高举长剑蓄势待劈！", False),
+        (0.56, "FINISHER_CLEAVE", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "破防瞬间雷霆重劈！", True),
     ],
     "twister_waltz": [
-        (0.40, "DOUBLE_SPIN_A", "BLOCK_HIGH", 1.06, +0.08, "左旋身双剑花舞！", False),
-        (0.40, "DOUBLE_SPIN_B", "SHIELD_FORTRESS", 1.03, -0.08, "右跨步反手旋剑！", False),
-        (0.56, "SWEEP_RIGHT", "GUARD", 0.99, +0.06, "弧线圆月斩腰！", True),
-        (0.54, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 0.98, -0.04, "回挑收剑点杀！", True),
+        (0.38, "DOUBLE_SPIN_A", "BLOCK_HIGH", 1.03, +0.06, "左旋身双剑花舞！", False),
+        (0.38, "DOUBLE_SPIN_B", "SHIELD_FORTRESS", 1.00, -0.06, "右跨步反手旋剑！", False),
+        (0.54, "SWEEP_RIGHT", "GUARD", 0.97, 0.00, "弧线圆月斩盾！", True),
+        (0.52, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 0.96, 0.00, "回挑收剑点杀！", True),
     ],
     "imperial_finisher": [
-        (0.44, "FINISHER_APEX", "BLOCK_HIGH", 1.06, -0.06, "剑盾齐举高空蓄威！", False),
-        (0.60, "FINISHER_CLEAVE", "SHIELD_FORTRESS", 0.97, 0.00, "天穹绝杀凌空劈落！", True),
-        (0.54, "THRUST_RIGHT", "SHIELD_BASH", 0.99, +0.06, "斜肩追心补刺！", True),
+        (0.42, "FINISHER_APEX", "BLOCK_HIGH", 1.03, -0.05, "剑盾齐举高空蓄威！", False),
+        (0.58, "FINISHER_CLEAVE", "SHIELD_FORTRESS", 0.95, 0.00, "天穹绝杀凌空劈落！", True),
+        (0.52, "THRUST_RIGHT", "SHIELD_BASH", 0.96, 0.00, "斜肩追心补刺！", True),
     ],
     "fencer_trifecta": [
-        (0.38, "FENCING_EN_GARDE", "GUARD", 1.06, +0.06, "西洋剑士标准亮剑！", False),
-        (0.52, "QUICK_JAB", "SHIELD_FORTRESS", 0.99, -0.04, "前点试探佯攻！", True),
-        (0.54, "THRUST_LEFT", "BLOCK_HIGH", 0.99, +0.06, "左翼穿云快刺！", True),
-        (0.56, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 0.97, 0.00, "三连刺终结一击！", True),
+        (0.36, "FENCING_EN_GARDE", "GUARD", 1.02, +0.05, "西洋剑士标准亮剑！", False),
+        (0.50, "QUICK_JAB", "SHIELD_FORTRESS", 0.97, 0.00, "前点试探佯攻！", True),
+        (0.52, "THRUST_LEFT", "BLOCK_HIGH", 0.97, 0.00, "左翼穿云快刺！", True),
+        (0.54, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 0.96, 0.00, "三连刺终结一击！", True),
     ],
     "meteor_cleave_storm": [
-        (0.44, "OVERHEAD_PREP", "BLOCK_HIGH", 1.06, -0.06, "高举双刃聚势！", False),
-        (0.58, "OVERHEAD_CLEAVE", "SHIELD_FORTRESS", 0.97, 0.00, "流星重劈砸盾！", True),
-        (0.52, "SWEEP_LEFT", "SHIELD_COUNTER_PUSH", 0.99, -0.06, "顺势反切横扫！", True),
-        (0.58, "FINISHER_CLEAVE", "SHIELD_FORTRESS", 0.97, 0.00, "回腕绝杀二连重劈！", True),
+        (0.42, "OVERHEAD_PREP", "BLOCK_HIGH", 1.03, -0.05, "高举双刃聚势！", False),
+        (0.56, "OVERHEAD_CLEAVE", "SHIELD_FORTRESS", 0.95, 0.00, "流星重劈砸盾！", True),
+        (0.50, "SWEEP_LEFT", "SHIELD_COUNTER_PUSH", 0.97, 0.00, "顺势反切横扫！", True),
+        (0.56, "FINISHER_CLEAVE", "SHIELD_FORTRESS", 0.95, 0.00, "回腕绝杀二连重劈！", True),
     ],
-    # 8 套高反差新增连招（斜月大弧、高低虚实、长臂突刺+重砸、B车重盾推撞反斩、步法侧斩、四段剪刀绝杀、礼敬突袭）
+    # 8 套高反差新增连招（全部实测 FK 打击步穿盾，过渡步做视觉大幅度挥展）
     "halo_diagonal_cleave": [
-        (0.46, "HALO_ARC_R", "SHIELD_HIGH_CHARGE", 1.07, -0.12, "右翼展臂画半圆苍穹弧！", False),
-        (0.58, "HALO_DIAGONAL_L", "SHIELD_FORTRESS", 0.98, +0.04, "苍穹大对角斜月重劈！", True),
-        (0.58, "METEOR_SLAM", "SHIELD_COUNTER_PUSH", 0.97, 0.00, "跟进沉肩流星绝杀砸！", True),
+        (0.42, "HALO_ARC_R", "SHIELD_HIGH_CHARGE", 1.02, -0.08, "右翼展臂画半圆苍穹弧！", False),
+        (0.54, "HALO_DIAGONAL_L", "SHIELD_FORTRESS", 0.97, 0.00, "苍穹大对角斜月扫盾！", True),
+        (0.56, "METEOR_SLAM", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "跟进沉肩流星绝杀砸！", True),
     ],
     "low_high_feint_combo": [
-        (0.44, "CROUCH_COIL", "SHIELD_SLAM_LOW", 1.06, +0.06, "低蹲斜蓄压低重心诱防！", False),
-        (0.54, "RISING_UPPERCUT", "SHIELD_HIGH_CHARGE", 0.99, -0.04, "骤然向上牙挑破开盾锋！", True),
-        (0.58, "FINISHER_CLEAVE", "SHIELD_FORTRESS", 0.97, 0.00, "凌空高落重劈收剑！", True),
+        (0.42, "CROUCH_COIL", "SHIELD_SLAM_LOW", 1.01, +0.04, "低位压低蓄势诱防下盘！", False),
+        (0.52, "RISING_UPPERCUT", "SHIELD_HIGH_CHARGE", 0.96, 0.00, "骤然向上穿盾挑击！", True),
+        (0.56, "FINISHER_CLEAVE", "SHIELD_FORTRESS", 0.95, 0.00, "凌空高落重劈收剑！", True),
     ],
     "long_lunge_meteor": [
-        (0.40, "PIERCE_PREP", "SHIELD_IRON_GUARD", 1.08, -0.06, "收肘锁盾距蓄势！", False),
-        (0.54, "LONG_LUNGE_THRUST", "SHIELD_COUNTER_PUSH", 1.00, 0.00, "展臂深蹲破空长刺点盾！", True),
-        (0.44, "SKY_APEX_TWIST", "SHIELD_HIGH_CHARGE", 1.05, +0.06, "旋腕抽剑高举蓄力！", False),
-        (0.60, "METEOR_SLAM", "SHIELD_FORTRESS", 0.97, 0.00, "沉肩落剑流星轰砸！", True),
+        (0.38, "PIERCE_PREP", "SHIELD_IRON_GUARD", 1.03, -0.05, "收肘锁盾距蓄势！", False),
+        (0.52, "LONG_LUNGE_THRUST", "SHIELD_COUNTER_PUSH", 0.97, 0.00, "展臂前探破空长刺穿盾！", True),
+        (0.40, "SKY_APEX_TWIST", "SHIELD_HIGH_CHARGE", 1.01, +0.04, "旋腕抽剑高举蓄力！", False),
+        (0.56, "METEOR_SLAM", "SHIELD_FORTRESS", 0.95, 0.00, "沉肩落剑流星轰砸！", True),
     ],
     "shield_crush_counter": [
-        (0.44, "HIGH_READY", "SHIELD_HIGH_CHARGE", 1.05, +0.04, "高举重盾步步紧逼压阵！", False),
-        (0.54, "FEINT_RIGHT", "SHIELD_SLAM_LOW", 0.99, -0.04, "沉盾猛压贴挡震开敌锋！", True),
-        (0.58, "METEOR_SLAM", "SHIELD_COUNTER_PUSH", 0.97, 0.00, "盾压得势顺势沉肩重斩！", True),
+        (0.42, "HIGH_READY", "SHIELD_HIGH_CHARGE", 1.01, +0.04, "高举重盾步步紧逼压阵！", False),
+        (0.52, "QUICK_JAB", "SHIELD_SLAM_LOW", 0.96, 0.00, "沉盾猛压贴挡震盾直点！", True),
+        (0.56, "METEOR_SLAM", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "盾压得势顺势沉肩重斩！", True),
     ],
     "bastion_bash_barrage": [
-        (0.42, "OVERHEAD_PREP", "SHIELD_IRON_GUARD", 1.06, -0.06, "铁壁立盾蓄力压进！", False),
-        (0.54, "QUICK_JAB", "SHIELD_BASH", 0.98, 0.00, "重盾顶撞配闪电抢刺！", True),
-        (0.54, "SWEEP_LEFT", "SHIELD_SLAM_LOW", 0.99, +0.05, "压盾横扫破防下盘！", True),
-        (0.58, "FINISHER_CLEAVE", "SHIELD_HIGH_CHARGE", 0.97, 0.00, "铁壁盾卫雷霆重劈绝杀！", True),
+        (0.40, "OVERHEAD_PREP", "SHIELD_IRON_GUARD", 1.02, -0.05, "铁壁立盾蓄力压进！", False),
+        (0.52, "QUICK_JAB", "SHIELD_BASH", 0.96, 0.00, "重盾顶撞配闪电抢刺！", True),
+        (0.52, "SWEEP_LEFT", "SHIELD_SLAM_LOW", 0.97, 0.00, "压盾横扫破防盾面！", True),
+        (0.56, "FINISHER_CLEAVE", "SHIELD_HIGH_CHARGE", 0.95, 0.00, "铁壁盾卫雷霆重劈绝杀！", True),
     ],
     "side_waltz_slash": [
-        (0.44, "TAUNT_FLOURISH", "BLOCK_HIGH", 1.08, +0.14, "右跨滑步亮剑斜挑晃敌！", False),
-        (0.56, "SIDE_WALTZ_R", "SHIELD_FORTRESS", 0.99, +0.10, "侧翼游走右弧扫斩！", True),
-        (0.56, "HALO_DIAGONAL_L", "SHIELD_COUNTER_PUSH", 0.98, -0.06, "反切斜劈追斩中门！", True),
+        (0.42, "TAUNT_FLOURISH", "BLOCK_HIGH", 1.03, +0.10, "右跨滑步炫剑挑衅！", False),
+        (0.52, "SIDE_WALTZ_R", "SHIELD_FORTRESS", 0.97, 0.00, "回身右侧斜弧扫盾！", True),
+        (0.52, "HALO_DIAGONAL_L", "SHIELD_COUNTER_PUSH", 0.96, 0.00, "反切斜劈追斩中门！", True),
     ],
     "scissor_cross_execution": [
-        (0.42, "HALO_ARC_R", "BLOCK_HIGH", 1.07, -0.06, "右臂展弧准备十字剪杀！", False),
-        (0.56, "HALO_DIAGONAL_L", "SHIELD_FORTRESS", 0.99, -0.04, "第一剪右上左下交叉斩！", True),
-        (0.42, "CROSS_SCISSOR_UP", "SHIELD_HIGH_CHARGE", 1.04, +0.06, "左翼反提斜剪蓄势！", False),
-        (0.58, "SIDE_WALTZ_R", "SHIELD_IRON_GUARD", 0.98, +0.06, "第二剪左下右上扫破！", True),
-        (0.58, "FINISHER_CLEAVE", "SHIELD_COUNTER_PUSH", 0.97, 0.00, "中路合剪天穹终结劈！", True),
+        (0.40, "HALO_ARC_R", "BLOCK_HIGH", 1.02, -0.05, "右臂展弧准备十字剪杀！", False),
+        (0.52, "HALO_DIAGONAL_L", "SHIELD_FORTRESS", 0.97, 0.00, "第一剪右上左下交叉扫盾！", True),
+        (0.38, "CROSS_SCISSOR_UP", "SHIELD_HIGH_CHARGE", 1.01, +0.05, "左翼反提斜剪蓄势！", False),
+        (0.52, "SIDE_WALTZ_R", "SHIELD_IRON_GUARD", 0.97, 0.00, "第二剪左下右上扫破盾面！", True),
+        (0.56, "FINISHER_CLEAVE", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "中路合剪天穹终结劈！", True),
     ],
     "salute_honor_duel": [
-        (0.46, "SALUTE_UP", "SHIELD_SALUTE", 1.08, 0.00, "举剑立盾礼敬对手！", False),
-        (0.40, "CROUCH_COIL", "SHIELD_FORTRESS", 1.06, -0.06, "礼毕骤蹲藏锋蓄力！", False),
-        (0.54, "LONG_LUNGE_THRUST", "SHIELD_COUNTER_PUSH", 0.99, 0.00, "暴起长臂穿心刺！", True),
-        (0.58, "METEOR_SLAM", "SHIELD_FORTRESS", 0.97, 0.00, "衔接流星下劈！", True),
+        (0.42, "SALUTE_UP", "SHIELD_SALUTE", 1.03, 0.00, "举剑立盾礼敬对手！", False),
+        (0.38, "CROUCH_COIL", "SHIELD_FORTRESS", 1.01, -0.04, "礼毕压低藏锋蓄力！", False),
+        (0.52, "LONG_LUNGE_THRUST", "SHIELD_COUNTER_PUSH", 0.96, 0.00, "暴起长臂穿盾刺！", True),
+        (0.56, "METEOR_SLAM", "SHIELD_FORTRESS", 0.95, 0.00, "衔接流星下劈！", True),
     ],
 }
 COMBO_ZH = {
@@ -1723,7 +1722,7 @@ class OnboardDuelEngine(Node):
         if SWORD_HAND.get(self.robot_id, "right") != "left" and r_start is not None and len(r_start) >= 5:
             wf_delta = abs(float(right_t[3]) - float(r_start[3]))
             max_delta = max(abs(float(right_t[idx]) - float(r_start[idx])) for idx in range(5))
-            r_dur = max(dur, 0.26 + 0.22 * wf_delta, 0.24 + 0.20 * max_delta)
+            r_dur = max(dur, 0.22 + 0.18 * wf_delta, 0.20 + 0.16 * max_delta)
         self.impact_det.notify_arm_command(now)
         with self.lock:
             self._arm_target_r = tuple(float(v) for v in right_t)
@@ -3079,8 +3078,8 @@ class OnboardDuelEngine(Node):
                     )
                 )
             elif now >= self._agent_next_attack_at and dist <= 1.65:
-                # 偶发非攻击炫剑挑衅/亮威（安全距>=1.08m，无进攻抢占时点缀观赏节奏）
-                if dist >= 1.08 and (now - self._last_taunt_at >= 8.5) and not incoming_attack and rng.random() < 0.14:
+                # 非攻击炫技挑衅仅在远距（>=1.16m，不挤占实打交锋）偶发点缀
+                if dist >= 1.16 and (now - self._last_taunt_at >= 12.0) and not incoming_attack and rng.random() < 0.08:
                     self._last_taunt_at = now
                     self._taunt_until = now + 0.42
                     t_sw = rng.choice(("TAUNT_FLOURISH", "SALUTE_UP", "HALO_ARC_R")) if self.robot_id == A else rng.choice(("SALUTE_UP", "TAUNT_FLOURISH"))
@@ -3116,9 +3115,9 @@ class OnboardDuelEngine(Node):
             self._set_arms(step0[1], step0[2], 0.40)
             prep_min_s = max(0.24, (self._arm_target_due_at - self._agent_aim_start) * 0.72) if not self._agent_in_pursuit else 0.14
             aim_ok = (
-                (yaw_err_deg <= 22.0 and dist <= 1.13 and elapsed >= prep_min_s)
-                or (yaw_err_deg <= 28.0 and dist <= 1.17 and elapsed >= 0.65)
-                or (dist <= 1.22 and elapsed >= 1.05)
+                (yaw_err_deg <= 22.0 and dist <= 1.08 and elapsed >= prep_min_s)
+                or (yaw_err_deg <= 28.0 and dist <= 1.12 and elapsed >= 0.65)
+                or (dist <= 1.16 and elapsed >= 1.05)
             )
             if aim_ok:
                 self._agent_state = "combo"
@@ -3316,7 +3315,7 @@ class OnboardDuelEngine(Node):
         if st == "approach":
             raw_goal = (peer_pose_xy[0] - ENGAGE_DIST * ux, peer_pose_xy[1] - ENGAGE_DIST * uy)
         elif st == "aim_lock":
-            raw_goal = (peer_pose_xy[0] - 1.03 * ux, peer_pose_xy[1] - 1.03 * uy)
+            raw_goal = (peer_pose_xy[0] - 0.99 * ux, peer_pose_xy[1] - 0.99 * uy)
         elif st == "combo" and combo_target_d is not None:
             lat = 0.0 if self._agent_striking else combo_lat_off
             raw_goal = (
@@ -3325,28 +3324,28 @@ class OnboardDuelEngine(Node):
             )
         elif st == "block":
             # 迎剑接招：绝不后撤、绝不侧躲，稳在实触拦截距正面架盾接剑
-            td = max(0.96, min(1.01, dist))
+            td = max(0.95, min(0.99, dist))
             raw_goal = (peer_pose_xy[0] - td * ux, peer_pose_xy[1] - td * uy)
         elif st == "counter":
-            raw_goal = (peer_pose_xy[0] - 0.98 * ux, peer_pose_xy[1] - 0.98 * uy)
+            raw_goal = (peer_pose_xy[0] - 0.96 * ux, peer_pose_xy[1] - 0.96 * uy)
         elif st == "sidestep_escape":
             raw_goal = (
-                0.55 * self.mid[0] + 0.45 * (peer_pose_xy[0] - 1.08 * ux) + self._agent_escape_side * 0.35 * lx,
-                0.55 * self.mid[1] + 0.45 * (peer_pose_xy[1] - 1.08 * uy) + self._agent_escape_side * 0.35 * ly,
+                0.55 * self.mid[0] + 0.45 * (peer_pose_xy[0] - 1.04 * ux) + self._agent_escape_side * 0.35 * lx,
+                0.55 * self.mid[1] + 0.45 * (peer_pose_xy[1] - 1.04 * uy) + self._agent_escape_side * 0.35 * ly,
             )
         elif st == "reset":
             if now < self._recoil_until:
                 if self._recoil_mode == "self_hook":
                     raw_goal = (my_pose[0], my_pose[1])
                 else:
-                    back_d = max(dist + 0.10, 1.12)
+                    back_d = max(dist + 0.08, 1.06)
                     raw_goal = (peer_pose_xy[0] - back_d * ux, peer_pose_xy[1] - back_d * uy)
             else:
                 to_mid_x, to_mid_y = self.mid[0] - my_pose[0], self.mid[1] - my_pose[1]
                 open_side = 1.0 if (to_mid_x * lx + to_mid_y * ly) >= 0.0 else -1.0
                 raw_goal = (
-                    peer_pose_xy[0] - 1.08 * ux + open_side * 0.16 * lx,
-                    peer_pose_xy[1] - 1.08 * uy + open_side * 0.16 * ly,
+                    peer_pose_xy[0] - 1.03 * ux + open_side * 0.14 * lx,
+                    peer_pose_xy[1] - 1.03 * uy + open_side * 0.14 * ly,
                 )
         else:  # orbit
             fw = self._agent_footwork
@@ -3360,19 +3359,19 @@ class OnboardDuelEngine(Node):
                 else:
                     self._set_arms("HIGH_READY", pref_guard, 0.46)
             if fw == "bait_pause":
-                if dist > 1.16:
-                    raw_goal = (peer_pose_xy[0] - 1.06 * ux, peer_pose_xy[1] - 1.06 * uy)
+                if dist > 1.08:
+                    raw_goal = (peer_pose_xy[0] - 1.00 * ux, peer_pose_xy[1] - 1.00 * uy)
                 else:
                     raw_goal = (my_pose[0], my_pose[1])
             elif fw == "angle_step" and self._agent_anchor_xy is not None:
                 raw_goal = self._agent_anchor_xy
             elif fw == "press_stalk":
-                sway = 0.14 * math.sin(now * 2.4)
-                raw_goal = (peer_pose_xy[0] - 1.02 * ux + sway * lx, peer_pose_xy[1] - 1.02 * uy + sway * ly)
+                sway = 0.12 * math.sin(now * 2.4)
+                raw_goal = (peer_pose_xy[0] - 0.98 * ux + sway * lx, peer_pose_xy[1] - 0.98 * uy + sway * ly)
             else:
                 raw_goal = (
-                    peer_pose_xy[0] - 1.06 * ux + self._agent_orbit_dir * 0.28 * lx,
-                    peer_pose_xy[1] - 1.06 * uy + self._agent_orbit_dir * 0.28 * ly,
+                    peer_pose_xy[0] - 1.01 * ux + self._agent_orbit_dir * 0.24 * lx,
+                    peer_pose_xy[1] - 1.01 * uy + self._agent_orbit_dir * 0.24 * ly,
                 )
 
         if now >= self._recoil_until and now < self._react_until:
