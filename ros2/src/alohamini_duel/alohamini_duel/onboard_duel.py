@@ -214,6 +214,52 @@ SA_COMBOS: dict[str, list[tuple[float, str, str, float, float, str, bool]]] = {
         (0.52, "SWEEP_LEFT", "SHIELD_COUNTER_PUSH", 0.99, -0.06, "顺势反切横扫！", True),
         (0.58, "FINISHER_CLEAVE", "SHIELD_FORTRESS", 0.97, 0.00, "回腕绝杀二连重劈！", True),
     ],
+    # 8 套高反差新增连招（斜月大弧、高低虚实、长臂突刺+重砸、B车重盾推撞反斩、步法侧斩、四段剪刀绝杀、礼敬突袭）
+    "halo_diagonal_cleave": [
+        (0.46, "HALO_ARC_R", "SHIELD_HIGH_CHARGE", 1.07, -0.12, "右翼展臂画半圆苍穹弧！", False),
+        (0.58, "HALO_DIAGONAL_L", "SHIELD_FORTRESS", 0.98, +0.04, "苍穹大对角斜月重劈！", True),
+        (0.58, "METEOR_SLAM", "SHIELD_COUNTER_PUSH", 0.97, 0.00, "跟进沉肩流星绝杀砸！", True),
+    ],
+    "low_high_feint_combo": [
+        (0.44, "CROUCH_COIL", "SHIELD_SLAM_LOW", 1.06, +0.06, "低蹲斜蓄压低重心诱防！", False),
+        (0.54, "RISING_UPPERCUT", "SHIELD_HIGH_CHARGE", 0.99, -0.04, "骤然向上牙挑破开盾锋！", True),
+        (0.58, "FINISHER_CLEAVE", "SHIELD_FORTRESS", 0.97, 0.00, "凌空高落重劈收剑！", True),
+    ],
+    "long_lunge_meteor": [
+        (0.40, "PIERCE_PREP", "SHIELD_IRON_GUARD", 1.08, -0.06, "收肘锁盾距蓄势！", False),
+        (0.54, "LONG_LUNGE_THRUST", "SHIELD_COUNTER_PUSH", 1.00, 0.00, "展臂深蹲破空长刺点盾！", True),
+        (0.44, "SKY_APEX_TWIST", "SHIELD_HIGH_CHARGE", 1.05, +0.06, "旋腕抽剑高举蓄力！", False),
+        (0.60, "METEOR_SLAM", "SHIELD_FORTRESS", 0.97, 0.00, "沉肩落剑流星轰砸！", True),
+    ],
+    "shield_crush_counter": [
+        (0.44, "HIGH_READY", "SHIELD_HIGH_CHARGE", 1.05, +0.04, "高举重盾步步紧逼压阵！", False),
+        (0.54, "FEINT_RIGHT", "SHIELD_SLAM_LOW", 0.99, -0.04, "沉盾猛压贴挡震开敌锋！", True),
+        (0.58, "METEOR_SLAM", "SHIELD_COUNTER_PUSH", 0.97, 0.00, "盾压得势顺势沉肩重斩！", True),
+    ],
+    "bastion_bash_barrage": [
+        (0.42, "OVERHEAD_PREP", "SHIELD_IRON_GUARD", 1.06, -0.06, "铁壁立盾蓄力压进！", False),
+        (0.54, "QUICK_JAB", "SHIELD_BASH", 0.98, 0.00, "重盾顶撞配闪电抢刺！", True),
+        (0.54, "SWEEP_LEFT", "SHIELD_SLAM_LOW", 0.99, +0.05, "压盾横扫破防下盘！", True),
+        (0.58, "FINISHER_CLEAVE", "SHIELD_HIGH_CHARGE", 0.97, 0.00, "铁壁盾卫雷霆重劈绝杀！", True),
+    ],
+    "side_waltz_slash": [
+        (0.44, "TAUNT_FLOURISH", "BLOCK_HIGH", 1.08, +0.14, "右跨滑步亮剑斜挑晃敌！", False),
+        (0.56, "SIDE_WALTZ_R", "SHIELD_FORTRESS", 0.99, +0.10, "侧翼游走右弧扫斩！", True),
+        (0.56, "HALO_DIAGONAL_L", "SHIELD_COUNTER_PUSH", 0.98, -0.06, "反切斜劈追斩中门！", True),
+    ],
+    "scissor_cross_execution": [
+        (0.42, "HALO_ARC_R", "BLOCK_HIGH", 1.07, -0.06, "右臂展弧准备十字剪杀！", False),
+        (0.56, "HALO_DIAGONAL_L", "SHIELD_FORTRESS", 0.99, -0.04, "第一剪右上左下交叉斩！", True),
+        (0.42, "CROSS_SCISSOR_UP", "SHIELD_HIGH_CHARGE", 1.04, +0.06, "左翼反提斜剪蓄势！", False),
+        (0.58, "SIDE_WALTZ_R", "SHIELD_IRON_GUARD", 0.98, +0.06, "第二剪左下右上扫破！", True),
+        (0.58, "FINISHER_CLEAVE", "SHIELD_COUNTER_PUSH", 0.97, 0.00, "中路合剪天穹终结劈！", True),
+    ],
+    "salute_honor_duel": [
+        (0.46, "SALUTE_UP", "SHIELD_SALUTE", 1.08, 0.00, "举剑立盾礼敬对手！", False),
+        (0.40, "CROUCH_COIL", "SHIELD_FORTRESS", 1.06, -0.06, "礼毕骤蹲藏锋蓄力！", False),
+        (0.54, "LONG_LUNGE_THRUST", "SHIELD_COUNTER_PUSH", 0.99, 0.00, "暴起长臂穿心刺！", True),
+        (0.58, "METEOR_SLAM", "SHIELD_FORTRESS", 0.97, 0.00, "衔接流星下劈！", True),
+    ],
 }
 COMBO_ZH = {
     "overhead_cleave": "力劈华山",
@@ -233,6 +279,14 @@ COMBO_ZH = {
     "imperial_finisher": "天穹绝杀",
     "fencer_trifecta": "西洋三连刺",
     "meteor_cleave_storm": "流星重劈风暴",
+    "halo_diagonal_cleave": "苍穹斜月斩",
+    "low_high_feint_combo": "虚实高低连环",
+    "long_lunge_meteor": "破空长刺重砸",
+    "shield_crush_counter": "重盾猛冲破防斩",
+    "bastion_bash_barrage": "铁壁盾击三连压",
+    "side_waltz_slash": "旋步游走侧斩",
+    "scissor_cross_execution": "剪刀交叉绝杀",
+    "salute_honor_duel": "礼敬突袭二连",
 }
 SHOWCASE_COMBOS = {
     "infinity_flourish",
@@ -244,25 +298,49 @@ SHOWCASE_COMBOS = {
     "imperial_finisher",
     "fencer_trifecta",
     "meteor_cleave_storm",
+    "halo_diagonal_cleave",
+    "low_high_feint_combo",
+    "long_lunge_meteor",
+    "shield_crush_counter",
+    "bastion_bash_barrage",
+    "side_waltz_slash",
+    "scissor_cross_execution",
+    "salute_honor_duel",
 }
-# A、B 两车共用 17 套高烈度连招并保留鲜明流派倾向（A 灵动花剑连击流 / B 霸气重劈盾冲流）
+# A、B 两车共用 25 套连招并严格区分「灵动花剑游走交叉流 (A)」与「重盾推撞沉压重劈流 (B)」
 SA_COMBO_POOL = {
     B: [
-        "meteor_cleave_storm", "imperial_finisher", "overhead_cleave", "dragon_ascent",
-        "shield_ram_riposte", "tempest_four_hit", "whirlwind_flurry", "double_sweep",
-        "cross_x_slash", "backhand_whip", "twister_waltz", "infinity_flourish",
+        "shield_crush_counter", "bastion_bash_barrage", "shield_ram_riposte", "meteor_cleave_storm",
+        "low_high_feint_combo", "halo_diagonal_cleave", "dragon_ascent", "imperial_finisher",
+        "overhead_cleave", "tempest_four_hit", "long_lunge_meteor", "scissor_cross_execution",
+        "salute_honor_duel", "side_waltz_slash", "backhand_whip", "cross_x_slash",
+        "double_sweep", "whirlwind_flurry", "twister_waltz", "infinity_flourish",
         "fencer_trifecta", "pierce_lunge", "feint_blitz", "low_uppercut", "bait_riposte",
     ],
     A: [
-        "meteor_cleave_storm", "imperial_finisher", "infinity_flourish", "fencer_trifecta",
-        "dragon_ascent", "overhead_cleave", "twister_waltz", "backhand_whip",
-        "tempest_four_hit", "cross_x_slash", "feint_blitz", "bait_riposte",
-        "shield_ram_riposte", "whirlwind_flurry", "pierce_lunge", "low_uppercut", "double_sweep",
+        "halo_diagonal_cleave", "scissor_cross_execution", "long_lunge_meteor", "side_waltz_slash",
+        "salute_honor_duel", "low_high_feint_combo", "infinity_flourish", "fencer_trifecta",
+        "twister_waltz", "meteor_cleave_storm", "imperial_finisher", "backhand_whip",
+        "dragon_ascent", "tempest_four_hit", "overhead_cleave", "cross_x_slash",
+        "feint_blitz", "bait_riposte", "whirlwind_flurry", "double_sweep",
+        "pierce_lunge", "low_uppercut", "shield_ram_riposte", "shield_crush_counter", "bastion_bash_barrage",
     ],
 }
+# 开局/中盘/终局与比分节奏分池，增加整场比赛的层次递进感
+SA_OPENING_COMBOS = (
+    "salute_honor_duel", "side_waltz_slash", "low_high_feint_combo", "fencer_trifecta",
+    "halo_diagonal_cleave", "shield_crush_counter", "double_sweep", "bait_riposte",
+    "feint_blitz", "infinity_flourish",
+)
+SA_FINISHER_COMBOS = (
+    "scissor_cross_execution", "meteor_cleave_storm", "bastion_bash_barrage", "long_lunge_meteor",
+    "imperial_finisher", "halo_diagonal_cleave", "shield_crush_counter", "tempest_four_hit",
+    "dragon_ascent", "twister_waltz",
+)
 COUNTER_POSES = (
-    "OVERHEAD_CLEAVE", "FINISHER_CLEAVE", "PIERCE_THRUST", "TEMPEST_HIGH",
-    "CROSS_SLASH_L", "CROSS_SLASH_R", "SWEEP_LEFT", "LOW_UPPERCUT", "BACKHAND_SNAP",
+    "OVERHEAD_CLEAVE", "FINISHER_CLEAVE", "METEOR_SLAM", "HALO_DIAGONAL_L",
+    "LONG_LUNGE_THRUST", "PIERCE_THRUST", "RISING_UPPERCUT", "SIDE_WALTZ_R",
+    "TEMPEST_HIGH", "CROSS_SLASH_L", "CROSS_SLASH_R", "SWEEP_LEFT", "BACKHAND_SNAP",
 )
 
 
@@ -409,18 +487,38 @@ class AdaptivePolicy:
         "CENTER": "SHIELD_FORTRESS",
     }
     _OPEN_BONUS_COMBOS = {
-        "HIGH": ("overhead_cleave", "cross_x_slash", "pierce_lunge", "imperial_finisher", "dragon_ascent", "tempest_four_hit"),
-        "LEFT": ("double_sweep", "cross_x_slash", "feint_blitz", "bait_riposte", "backhand_whip", "infinity_flourish", "fencer_trifecta"),
-        "RIGHT": ("double_sweep", "whirlwind_flurry", "feint_blitz", "bait_riposte", "twister_waltz", "shield_ram_riposte"),
-        "CENTER": ("pierce_lunge", "feint_blitz", "low_uppercut", "whirlwind_flurry", "tempest_four_hit", "fencer_trifecta", "imperial_finisher"),
+        "HIGH": (
+            "overhead_cleave", "halo_diagonal_cleave", "imperial_finisher", "dragon_ascent",
+            "tempest_four_hit", "scissor_cross_execution", "long_lunge_meteor",
+        ),
+        "LEFT": (
+            "double_sweep", "side_waltz_slash", "cross_x_slash", "scissor_cross_execution",
+            "backhand_whip", "infinity_flourish", "fencer_trifecta",
+        ),
+        "RIGHT": (
+            "side_waltz_slash", "halo_diagonal_cleave", "twister_waltz", "shield_crush_counter",
+            "bastion_bash_barrage", "shield_ram_riposte", "whirlwind_flurry",
+        ),
+        "CENTER": (
+            "long_lunge_meteor", "low_high_feint_combo", "salute_honor_duel", "pierce_lunge",
+            "bastion_bash_barrage", "shield_crush_counter", "meteor_cleave_storm",
+        ),
     }
 
-    def __init__(self, *, decay: float = 0.88, explore_c: float = 0.45):
+    def __init__(self, *, decay: float = 0.88, explore_c: float = 0.78):
         self.decay = float(decay)
         self.explore_c = float(explore_c)
         self.tries: dict[str, float] = {}
         self.rewards: dict[str, float] = {}
+        self.recent_combos: list[str] = []
         self.opp_threats: dict[str, float] = {k: 0.0 for k in self._THREAT_TO_BLOCK}
+
+    def note_chosen(self, combo_name: str) -> None:
+        if not combo_name:
+            return
+        self.recent_combos.append(combo_name)
+        if len(self.recent_combos) > 5:
+            self.recent_combos = self.recent_combos[-5:]
 
     def choose_combo(self, pool: list[str], prev_combo: str, open_side: str, rng) -> str:
         if not pool:
@@ -432,16 +530,22 @@ class AdaptivePolicy:
         for c in pool:
             t = self.tries.get(c, 0.0)
             r = self.rewards.get(c, 0.0)
-            mean = (r / t) if t > 1e-6 else 0.50
-            ucb = mean + self.explore_c * math.sqrt(math.log(total + 2.0) / (t + 0.5))
+            mean = (r / t) if t > 1e-6 else 0.55
+            ucb = mean + self.explore_c * math.sqrt(math.log(total + 2.0) / (t + 0.4))
             if c in bonus_set:
-                ucb += 0.35
-            if c == prev_combo and len(pool) > 1:
-                ucb -= 0.25
-            ucb += rng.uniform(0.0, 0.14)
+                ucb += 0.18
+            # 强力近期防重复窗：近 5 招内不再反复打同 1~2 套连招
+            if c == prev_combo or (self.recent_combos and c == self.recent_combos[-1]):
+                ucb -= 1.35
+            elif len(self.recent_combos) >= 2 and c in self.recent_combos[-2:]:
+                ucb -= 0.75
+            elif c in self.recent_combos:
+                ucb -= 0.40
+            ucb += rng.uniform(0.0, 0.30)
             if ucb > best_score:
                 best_score = ucb
                 best_combo = c
+        self.note_chosen(best_combo)
         return best_combo
 
     def record_outcome(self, combo_name: str, reward: float) -> None:
@@ -1079,6 +1183,8 @@ class OnboardDuelEngine(Node):
         self._agent_lunge_start: tuple[float, float] | None = None
         self._agent_striking: bool = False
         self._agent_strike_since: float = math.inf
+        self._last_taunt_at: float = -math.inf
+        self._taunt_until: float = -math.inf
         self.peer_combat_state: str = "orbit"
         self.peer_striking: bool = False
         self._peer_strike_since: float = math.inf
@@ -1614,9 +1720,10 @@ class OnboardDuelEngine(Node):
         r_start = self._arm_start_snapshot(RIGHT_ARM_JOINTS)
         l_start = self._arm_start_snapshot(LEFT_ARM_JOINTS)
         r_dur = dur
-        if SWORD_HAND.get(self.robot_id, "right") != "left" and r_start is not None and len(r_start) >= 4:
+        if SWORD_HAND.get(self.robot_id, "right") != "left" and r_start is not None and len(r_start) >= 5:
             wf_delta = abs(float(right_t[3]) - float(r_start[3]))
-            r_dur = max(dur, 0.26 + 0.22 * wf_delta)
+            max_delta = max(abs(float(right_t[idx]) - float(r_start[idx])) for idx in range(5))
+            r_dur = max(dur, 0.26 + 0.22 * wf_delta, 0.24 + 0.20 * max_delta)
         self.impact_det.notify_arm_command(now)
         with self.lock:
             self._arm_target_r = tuple(float(v) for v in right_t)
@@ -2760,6 +2867,26 @@ class OnboardDuelEngine(Node):
             self._local_disable_now()
             self.local_ready = False
 
+    def _select_stage_tempo_pool(self, base_pool: list[str], tempo: str) -> list[str]:
+        """按开局/中盘/终局与当前比分节奏组合差异化招式池，保持整场丰富变化。"""
+        base_set = set(base_pool)
+        if self.clash_count < 10:
+            sub = [c for c in SA_OPENING_COMBOS if c in base_set]
+            return (sub + base_pool[:6]) if sub else base_pool
+        if self.clash_count >= 28 or tempo == "压迫追分":
+            sub = [c for c in SA_FINISHER_COMBOS if c in base_set]
+            return (sub + base_pool[:8]) if sub else base_pool
+        if tempo == "稳守反击":
+            guard_fav = (
+                "shield_crush_counter", "shield_ram_riposte", "bastion_bash_barrage",
+                "bait_riposte", "low_high_feint_combo", "side_waltz_slash",
+                "halo_diagonal_cleave", "backhand_whip", "dragon_ascent",
+            )
+            sub = [c for c in guard_fav if c in base_set]
+            return (sub + base_pool[:10]) if sub else base_pool
+        # 中盘均势全套路花式流转
+        return base_pool
+
     def _pick_agent_footwork(self, my_pose, opp_xy, ux: float, uy: float, lx: float, ly: float, now: float):
         """按角色性格与实时比分态势选择互不镜像的游走步法。"""
         rng = self._agent_rng
@@ -2905,6 +3032,13 @@ class OnboardDuelEngine(Node):
                 self._agent_pursuit_count = 0
                 self._agent_dynamic_strike = ""
                 self._agent_reset_dur = max(0.50, (self._recoil_until - now) + 0.12)
+        elif now < self._taunt_until:
+            self._agent_striking = False
+            self._set_arms(
+                "TAUNT_FLOURISH" if self.robot_id == A else "SALUTE_UP",
+                "SHIELD_HIGH_CHARGE" if self.robot_id == B else "SHIELD_SALUTE",
+                0.38,
+            )
         elif now < self._react_until:
             self._agent_striking = False
         elif st == "approach":
@@ -2945,26 +3079,36 @@ class OnboardDuelEngine(Node):
                     )
                 )
             elif now >= self._agent_next_attack_at and dist <= 1.65:
-                vis_open = self.vision_open_side if (self._vision_fresh(now) and self.vision_opp_shield_ok) else "NONE"
-                if rng.random() < 0.65:
-                    sc_pool = [c for c in pool if c in SHOWCASE_COMBOS] or pool
-                    self._agent_combo_name = self.bandit.choose_combo(sc_pool, self._agent_combo_name, vis_open, rng)
+                # 偶发非攻击炫剑挑衅/亮威（安全距>=1.08m，无进攻抢占时点缀观赏节奏）
+                if dist >= 1.08 and (now - self._last_taunt_at >= 8.5) and not incoming_attack and rng.random() < 0.14:
+                    self._last_taunt_at = now
+                    self._taunt_until = now + 0.42
+                    t_sw = rng.choice(("TAUNT_FLOURISH", "SALUTE_UP", "HALO_ARC_R")) if self.robot_id == A else rng.choice(("SALUTE_UP", "TAUNT_FLOURISH"))
+                    t_sh = "SHIELD_HIGH_CHARGE" if self.robot_id == B else "SHIELD_SALUTE"
+                    self._set_arms(t_sw, t_sh, 0.36, force=True)
+                    self.last_event = (
+                        f"✨ {self.robot_id} 振盾扬威炫示霸气！"
+                        if self.robot_id == B
+                        else f"✨ {self.robot_id} 横剑画弧炫技挑衅！"
+                    )
                 else:
-                    self._agent_combo_name = self.bandit.choose_combo(pool, self._agent_combo_name, vis_open, rng)
-                self._agent_combo_idx = 0
-                self._agent_dynamic_strike = ""
-                self._agent_in_pursuit = False
-                self._agent_pursuit_count = 0
-                self._agent_state = "aim_lock"
-                self._agent_state_since = now
-                self._agent_aim_start = now
-                step0 = SA_COMBOS[self._agent_combo_name][0]
-                self._set_arms(step0[1], step0[2], max(0.34, step0[0] * 0.80), force=True)
-                zh = COMBO_ZH.get(self._agent_combo_name, self._agent_combo_name)
-                if self._agent_combo_name in SHOWCASE_COMBOS:
-                    self.last_event = f"🔥 {self.robot_id} 绝学【{zh}】：{step0[5]}"
-                else:
-                    self.last_event = f"🎯 {self.robot_id} 锁瞄【{zh}】：{step0[5]}"
+                    vis_open = self.vision_open_side if (self._vision_fresh(now) and self.vision_opp_shield_ok) else "NONE"
+                    stage_pool = self._select_stage_tempo_pool(pool, tempo)
+                    self._agent_combo_name = self.bandit.choose_combo(stage_pool, self._agent_combo_name, vis_open, rng)
+                    self._agent_combo_idx = 0
+                    self._agent_dynamic_strike = ""
+                    self._agent_in_pursuit = False
+                    self._agent_pursuit_count = 0
+                    self._agent_state = "aim_lock"
+                    self._agent_state_since = now
+                    self._agent_aim_start = now
+                    step0 = SA_COMBOS[self._agent_combo_name][0]
+                    self._set_arms(step0[1], step0[2], max(0.34, step0[0] * 0.80), force=True)
+                    zh = COMBO_ZH.get(self._agent_combo_name, self._agent_combo_name)
+                    if self._agent_combo_name in SHOWCASE_COMBOS:
+                        self.last_event = f"🔥 {self.robot_id} 绝学【{zh}】：{step0[5]}"
+                    else:
+                        self.last_event = f"🎯 {self.robot_id} 锁瞄【{zh}】：{step0[5]}"
 
         elif st == "aim_lock":
             steps = SA_COMBOS.get(self._agent_combo_name, SA_COMBOS["pierce_lunge"])
@@ -3062,11 +3206,9 @@ class OnboardDuelEngine(Node):
                     ):
                         self._agent_in_pursuit = True
                         self._agent_pursuit_count += 1
-                        self._agent_combo_name = rng.choice([
-                            "meteor_cleave_storm", "overhead_cleave", "imperial_finisher",
-                            "dragon_ascent", "shield_ram_riposte", "tempest_four_hit",
-                            "fencer_trifecta", "infinity_flourish", "cross_x_slash",
-                        ])
+                        pursuit_pool = [c for c in self._select_stage_tempo_pool(pool, tempo) if c not in self.bandit.recent_combos[-2:]] or pool
+                        self._agent_combo_name = rng.choice(pursuit_pool)
+                        self.bandit.note_chosen(self._agent_combo_name)
                         self._agent_combo_idx = 0
                         self._agent_dynamic_strike = ""
                         self._agent_state = "aim_lock"
@@ -3093,11 +3235,14 @@ class OnboardDuelEngine(Node):
                     self._agent_state = "counter"
                     self._agent_state_since = now
                     self._agent_counter_pose = rng.choice(COUNTER_POSES)
-                    sh = (
-                        "SHIELD_FORTRESS"
-                        if self._agent_counter_pose in ("FINISHER_CLEAVE", "TEMPEST_HIGH", "SWEEP_LEFT", "CROSS_SLASH_L", "BACKHAND_SNAP")
-                        else "SHIELD_COUNTER_PUSH"
-                    )
+                    if self.robot_id == B:
+                        sh = rng.choice(("SHIELD_SLAM_LOW", "SHIELD_BASH", "SHIELD_HIGH_CHARGE", "SHIELD_COUNTER_PUSH"))
+                    else:
+                        sh = (
+                            "SHIELD_FORTRESS"
+                            if self._agent_counter_pose in ("FINISHER_CLEAVE", "TEMPEST_HIGH", "SWEEP_LEFT", "CROSS_SLASH_L", "BACKHAND_SNAP", "HALO_DIAGONAL_L", "METEOR_SLAM")
+                            else "SHIELD_COUNTER_PUSH"
+                        )
                     if arm_attack_safe:
                         self._match_attacks += 1
                         self._set_arms(self._agent_counter_pose, sh, 0.52, force=True)

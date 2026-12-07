@@ -770,3 +770,29 @@ def test_live_match_stall_detector_and_honest_clash_scoring():
     # A 车被刹停原地未移动时严禁判分
     assert evaluate_clash(1.05, 0.00, 30.0, 0.30, False) == ("进攻受阻（未接敌）", None)
     assert evaluate_clash(1.40, 0.12, 30.0, 0.30, False) == ("进攻受阻（未接敌）", None)
+
+
+def test_expanded_combos_pose_integrity_and_policy_diversity():
+    pytest.importorskip("rclpy", reason="需要项目的 ROS 2 运行环境")
+    import random
+    from alohamini_duel.live_match import LEFT_ARM_POSES, RIGHT_ARM_POSES
+    from alohamini_duel.onboard_duel import AdaptivePolicy, SA_COMBOS, SA_COMBO_POOL
+
+    for pose_q in RIGHT_ARM_POSES.values():
+        assert pose_q[5] == 0.0
+    for cname, steps in SA_COMBOS.items():
+        assert len(steps) >= 2
+        for _, sw, sh, _, _, _, _ in steps:
+            assert sw in RIGHT_ARM_POSES, f"{cname}: missing sword pose {sw}"
+            assert sh in LEFT_ARM_POSES, f"{cname}: missing shield pose {sh}"
+    policy = AdaptivePolicy()
+    rng = random.Random(42)
+    picks = []
+    prev = ""
+    for _ in range(20):
+        c = policy.choose_combo(SA_COMBO_POOL["sword_a"], prev, "HIGH", rng)
+        policy.record_outcome(c, 0.95)
+        picks.append(c)
+        prev = c
+    assert len(set(picks)) >= 8
+    assert all(picks[i] != picks[i - 1] for i in range(1, len(picks)))
