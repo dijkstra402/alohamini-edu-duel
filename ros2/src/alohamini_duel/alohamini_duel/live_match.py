@@ -36,11 +36,11 @@ AGILE_YAW_SPEED = 0.82
 # 既确保温和剑盾交锋顺畅不被仲裁刹停，又保留 >=15cm 物理底盘安全净空
 AGILE_BASE_RADIUS = 0.37
 WALL_SAFE_RADIUS = 0.48
-MIN_SAFE_SEP = 1.00
-LUNGE_DIST = 1.05
-CLASH_DIST = 1.14
-ENGAGE_DIST = 1.20
-RETREAT_DIST = 1.28
+MIN_SAFE_SEP = 0.94
+LUNGE_DIST = 0.99
+CLASH_DIST = 1.08
+ENGAGE_DIST = 1.15
+RETREAT_DIST = 1.22
 ORBIT_RADIUS_MAX = 0.78
 FEINT_1_SPAN = 0.30
 FEINT_2_SPAN = 0.36
@@ -264,7 +264,7 @@ def _arm_goal(joint_names, positions, duration_s, *, start_positions=None, curve
                 time_from_start=Duration(sec=sec, nanosec=nsec),
             )
         ]
-    goal.path_tolerance = [JointTolerance(name=jn, position=1.20) for jn in joint_names]
+    goal.path_tolerance = [JointTolerance(name=jn, position=1.45) for jn in joint_names]
     goal.goal_tolerance = [JointTolerance(name=jn, position=0.25) for jn in joint_names]
     goal.goal_time_tolerance = Duration(sec=1, nanosec=500_000_000)
     return goal
