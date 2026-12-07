@@ -86,8 +86,20 @@ heal_usb_hub_if_stalled() {
   done
 }
 
+ensure_arm_ports_writable() {
+  for d in /dev/am_arm_follower_left /dev/am_arm_follower_right; do
+    if [ -e "$d" ] && { [ ! -r "$d" ] || [ ! -w "$d" ]; }; then
+      local real_d
+      real_d="$(readlink -f "$d" 2>/dev/null || echo "$d")"
+      echo "[host-supervisor] 检测到 $d ($real_d) 权限受限，自动执行 chmod 0666..." >>"$LOG_FILE"
+      echo "${PI_PASS:-123456}" | sudo -S chmod 0666 "$d" "$real_d" >/dev/null 2>&1 || true
+    fi
+  done
+}
+
 ensure_arm_ports_present() {
   if [ -e /dev/am_arm_follower_left ] && [ -e /dev/am_arm_follower_right ]; then
+    ensure_arm_ports_writable
     return 0
   fi
   local existing=""
@@ -109,6 +121,7 @@ ensure_arm_ports_present() {
     fi
   fi
   if [ -e /dev/am_arm_follower_left ] && [ -e /dev/am_arm_follower_right ]; then
+    ensure_arm_ports_writable
     return 0
   fi
   echo "[host-supervisor] 双臂串口未就绪 (left/right 缺失)，4s 后重试..." >>"$LOG_FILE"
