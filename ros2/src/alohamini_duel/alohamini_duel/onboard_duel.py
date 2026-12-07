@@ -1678,6 +1678,19 @@ class OnboardDuelEngine(Node):
                 self._impact_seq += 1
                 self.last_event = f"🛡️ {self.robot_id} 防堵转瞬弹回({reason})，直退脱钩！"
 
+    def _strike_wf_reached(self, pose_name: str, tol: float = 0.18) -> bool:
+        target = RIGHT_ARM_POSES.get(pose_name)
+        if target is None:
+            return True
+        with self.lock:
+            actual = self.joint_positions.get(RIGHT_ARM_JOINTS[3])
+        if actual is None:
+            return True
+        target_wf = float(target[3])
+        if target_wf >= 0.45:
+            return actual >= target_wf - tol
+        return abs(actual - target_wf) <= tol
+
     def _set_arms(self, sword_pose: str, shield_pose: str, duration_s: float = 0.65, *, force: bool = False):
         if not self._arms_ready():
             return
@@ -1719,17 +1732,25 @@ class OnboardDuelEngine(Node):
         r_start = self._arm_start_snapshot(RIGHT_ARM_JOINTS)
         l_start = self._arm_start_snapshot(LEFT_ARM_JOINTS)
         r_dur = dur
+        phys_due_s = dur
         if SWORD_HAND.get(self.robot_id, "right") != "left" and r_start is not None and len(r_start) >= 5:
             wf_delta = abs(float(right_t[3]) - float(r_start[3]))
             max_delta = max(abs(float(right_t[idx]) - float(r_start[idx])) for idx in range(5))
-            r_dur = max(dur, 0.22 + 0.18 * wf_delta, 0.20 + 0.16 * max_delta)
+            r_dur = max(dur, 0.20 + 0.22 * wf_delta, 0.20 + 0.20 * max_delta)
+            phys_due_s = max(r_dur, dur, 0.20 + 0.36 * wf_delta, 0.20 + 0.32 * max_delta)
         self.impact_det.notify_arm_command(now)
         with self.lock:
             self._arm_target_r = tuple(float(v) for v in right_t)
             self._arm_target_l = tuple(float(v) for v in left_t)
-            self._arm_target_due_at = now + max(r_dur, dur)
-        r_fut = self.right_arm.send_goal_async(_arm_goal(RIGHT_ARM_JOINTS, right_t, r_dur, start_positions=r_start))
-        l_fut = self.left_arm.send_goal_async(_arm_goal(LEFT_ARM_JOINTS, left_t, dur, start_positions=l_start))
+            self._arm_target_due_at = now + phys_due_s
+        r_steps = 5 if sword_pose in ("REST", "BOW_DEFEAT") else 1
+        l_steps = 5 if shield_pose in ("REST", "SHIELD_BOW") else 1
+        r_fut = self.right_arm.send_goal_async(
+            _arm_goal(RIGHT_ARM_JOINTS, right_t, r_dur, start_positions=r_start, curve_steps=r_steps)
+        )
+        l_fut = self.left_arm.send_goal_async(
+            _arm_goal(LEFT_ARM_JOINTS, left_t, dur, start_positions=l_start, curve_steps=l_steps)
+        )
         r_fut.add_done_callback(lambda f, pose=sword_pose: self._log_arm_goal_ack("right", pose, f))
         l_fut.add_done_callback(lambda f, pose=shield_pose: self._log_arm_goal_ack("left", pose, f))
         self.arm_commands += 1
@@ -3113,7 +3134,11 @@ class OnboardDuelEngine(Node):
             steps = SA_COMBOS.get(self._agent_combo_name, SA_COMBOS["pierce_lunge"])
             step0 = steps[0]
             self._set_arms(step0[1], step0[2], 0.40)
-            prep_min_s = max(0.24, (self._arm_target_due_at - self._agent_aim_start) * 0.72) if not self._agent_in_pursuit else 0.14
+            prep_min_s = (
+                max(0.36, (self._arm_target_due_at - self._agent_aim_start) * 0.88)
+                if not self._agent_in_pursuit
+                else max(0.26, (self._arm_target_due_at - self._agent_aim_start) * 0.78)
+            )
             aim_ok = (
                 (yaw_err_deg <= 22.0 and dist <= 1.08 and elapsed >= prep_min_s)
                 or (yaw_err_deg <= 28.0 and dist <= 1.12 and elapsed >= 0.65)
@@ -3163,8 +3188,13 @@ class OnboardDuelEngine(Node):
             vis_hit = self._vision_fresh(now) and self.vision_contact
             step_elapsed = now - self._agent_combo_step_since
             min_wait_s = max(step_dur, (self._arm_target_due_at - self._agent_combo_step_since) + 0.04)
-            early_done = (sword_hit_now and step_elapsed >= 0.34) or (shield_hit_now and step_elapsed >= 0.36)
-            if early_done or (step_elapsed >= min_wait_s):
+            strike_done = (not is_hit) or self._strike_wf_reached(eff_sw) or (step_elapsed >= min_wait_s + 0.18)
+            early_done = (
+                sword_hit_now
+                and step_elapsed >= 0.54
+                and (not is_hit or self._strike_wf_reached(eff_sw, tol=0.25) or step_elapsed >= 0.64)
+            ) or (shield_hit_now and step_elapsed >= 0.42)
+            if early_done or (step_elapsed >= min_wait_s and strike_done):
                 if (self._agent_combo_idx + 1 < len(steps)) and not shield_hit_now:
                     self._agent_combo_idx += 1
                     self._agent_combo_step_since = now
@@ -3260,8 +3290,11 @@ class OnboardDuelEngine(Node):
             self._agent_striking = arm_commit_safe
             if not arm_commit_safe:
                 self._set_arms("HIGH_READY", "BLOCK_HIGH", 0.42)
-            counter_done_s = max(0.56, (self._arm_target_due_at - self._agent_state_since) + 0.05)
-            if elapsed >= counter_done_s:
+            counter_done_s = max(0.74, (self._arm_target_due_at - self._agent_state_since) + 0.05)
+            counter_done = (elapsed >= counter_done_s) and (
+                self._strike_wf_reached(self._agent_counter_pose) or elapsed >= counter_done_s + 0.16
+            )
+            if counter_done:
                 if standalone:
                     self._match_blocks += 1
                     self.clash_count += 1

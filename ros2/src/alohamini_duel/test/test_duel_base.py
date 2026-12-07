@@ -778,8 +778,15 @@ def test_expanded_combos_pose_integrity_and_policy_diversity():
     from alohamini_duel.live_match import LEFT_ARM_POSES, RIGHT_ARM_POSES
     from alohamini_duel.onboard_duel import AdaptivePolicy, SA_COMBOS, SA_COMBO_POOL
 
-    for pose_q in RIGHT_ARM_POSES.values():
+    for pose_name, pose_q in RIGHT_ARM_POSES.items():
+        assert -2.13 <= pose_q[0] <= 2.13, f"{pose_name}: pan {pose_q[0]} out of bounds"
+        assert -3.42 <= pose_q[1] <= -0.05, f"{pose_name}: lift {pose_q[1]} out of bounds"
+        assert 0.05 <= pose_q[2] <= 3.19, f"{pose_name}: elbow {pose_q[2]} out of bounds"
+        assert -1.60 <= pose_q[3] <= 1.53, f"{pose_name}: wrist_flex {pose_q[3]} out of bounds"
+        assert -1.38 <= pose_q[4] <= 1.38, f"{pose_name}: wrist_yaw {pose_q[4]} out of bounds"
         assert pose_q[5] == 0.0
+    for cleave_name in ("OVERHEAD_CLEAVE", "FINISHER_CLEAVE", "METEOR_SLAM"):
+        assert RIGHT_ARM_POSES[cleave_name][3] >= 0.96, f"{cleave_name} must cleave deeply"
     for cname, steps in SA_COMBOS.items():
         assert len(steps) >= 2
         for _, sw, sh, _, _, _, _ in steps:
