@@ -815,6 +815,64 @@ class ArmControllerTests(unittest.TestCase):
         targets["left_joint"] = 10
         self.assertEqual(self.controller.requested_targets["left_joint"], 0.5)
 
+    def test_partial_bus_targets_skip_uncommanded_joints_in_torque_repair(self):
+        arm_spec = joint_spec("left_joint", "left")
+        gripper_spec = ArmJointSpec(
+            ActuatorSpec("left_gripper", "left", 2, "sts3250"),
+            arm_spec.calibration,
+            GripperContactCalibration(0, 1),
+        )
+        repaired = []
+
+        class MultiJointBusDevice(ArmDeviceMemory):
+            def __init__(self, fixture, *specs):
+                super().__init__(fixture, specs[0])
+                self.actuators = tuple(s.actuator for s in specs)
+                self.position_calibrations = {s.actuator.name: s.calibration for s in specs}
+
+            def read_feedback(self):
+                started = self.fixture.now
+                self.fixture.now += 0.001
+                result = FeedbackBatch(
+                    "left",
+                    self.session,
+                    self.sequence,
+                    started,
+                    self.fixture.now,
+                    {
+                        s.name: MotorFeedback(
+                            {"position_raw": self.position, "velocity_raw": 0},
+                            current_a=self.current,
+                        )
+                        for s in self.actuators
+                    },
+                    {},
+                )
+                self.sequence += 1
+                return result
+
+            def repair_dropped_position_torque(self, name, target):
+                repaired.append((name, target))
+                return False
+
+        device = MultiJointBusDevice(self, arm_spec, gripper_spec)
+        controller = ArmController({"left": device}, [arm_spec, gripper_spec])
+        host = HostSupervisor(
+            {"left": device}, [arm_spec.actuator, gripper_spec.actuator], control=controller
+        )
+        with host:
+            status = host.status
+            result = host.cycle(
+                CommandSubmission(
+                    CommandIdentity("pc", 0, status.host_session_id, status.control_epoch),
+                    lambda: controller.set_targets({"left_joint": 0.25}),
+                )
+            )
+            self.assertEqual(result.status.phase, HostPhase.ACTIVE)
+            self.assertTrue(result.command_applied)
+            self.assertEqual(controller.sent_targets, {"left_joint": 0.25})
+            self.assertEqual(repaired, [])
+
 
 @unittest.skipUnless(importlib.util.find_spec("scservo_sdk"), "optional Feetech SDK not installed")
 class ArmBackendIntegrationTests(unittest.TestCase):

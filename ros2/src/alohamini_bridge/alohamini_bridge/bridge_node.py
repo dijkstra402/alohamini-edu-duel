@@ -538,6 +538,13 @@ class AlohaMiniBridge(Node):
             math.radians(finite_number(observation["theta.vel"], "theta.vel"))
             / self.base_scales[2],
         )
+        if (
+            self.mapper is not None
+            and "lift_axis.height_mm" not in observation
+            and safety.get("lift_reference_valid") is not True
+        ):
+            self.discard_observation("Lift reference is not ready")
+            return
         positions = (
             {}
             if self.mapper is None

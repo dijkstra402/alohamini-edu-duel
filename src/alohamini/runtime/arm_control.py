@@ -258,6 +258,9 @@ class ArmController:
             if repair_fn is None:
                 continue
             for name in group:
+                if name not in limited or name not in self._positions:
+                    self._limp_since.pop(name, None)
+                    continue
                 pos_err = abs(limited[name] - self._positions[name])
                 cur_a = abs(self._currents.get(name, 0.0))
                 if pos_err >= 0.32 and cur_a < 0.020:
