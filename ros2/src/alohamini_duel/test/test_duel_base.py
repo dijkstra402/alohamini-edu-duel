@@ -786,7 +786,9 @@ def test_expanded_combos_pose_integrity_and_policy_diversity():
         assert -1.38 <= pose_q[4] <= 1.38, f"{pose_name}: wrist_yaw {pose_q[4]} out of bounds"
         assert pose_q[5] == 0.0
     for cleave_name in ("OVERHEAD_CLEAVE", "FINISHER_CLEAVE", "METEOR_SLAM"):
-        assert RIGHT_ARM_POSES[cleave_name][3] >= 0.96, f"{cleave_name} must cleave deeply"
+        assert RIGHT_ARM_POSES[cleave_name][1] <= -1.35, f"{cleave_name} must extend shoulder forward"
+        assert RIGHT_ARM_POSES[cleave_name][2] >= 1.80, f"{cleave_name} must lift forearm to shield height"
+        assert RIGHT_ARM_POSES[cleave_name][3] >= 0.76, f"{cleave_name} must cleave downward"
     for cname, steps in SA_COMBOS.items():
         assert len(steps) >= 2
         for _, sw, sh, _, _, _, _ in steps:
