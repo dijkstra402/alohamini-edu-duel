@@ -20,6 +20,7 @@ import socket
 import statistics
 import threading
 import time
+import urllib.request
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -126,86 +127,86 @@ SA_OPP_STILL_STOP_S = 4.2
 # 16 套明快剑盾连招（凌厉出剑节拍 0.36~0.46s + 0.95~0.97m 实触交锋距 + 干脆点斩/防反连招）
 SA_COMBOS: dict[str, list[tuple[float, str, str, float, float, str, bool]]] = {
     "overhead_cleave": [
-        (0.42, "OVERHEAD_PREP", "GUARD", 1.04, +0.08, "高举蓄力！", False),
-        (0.40, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "力劈华山前劈！", True),
+        (0.46, "OVERHEAD_PREP", "GUARD", 1.04, +0.06, "高举蓄力！", False),
+        (0.60, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "力劈华山前劈！", True),
     ],
     "pierce_lunge": [
-        (0.38, "PIERCE_PREP", "BLOCK_HIGH", 1.06, -0.06, "收肘瞄准！", False),
-        (0.36, "PIERCE_THRUST", "SHIELD_BASH", 0.95, 0.00, "疾风直刺点盾！", True),
+        (0.42, "PIERCE_PREP", "BLOCK_HIGH", 1.06, -0.06, "收肘瞄准！", False),
+        (0.56, "PIERCE_THRUST", "SHIELD_BASH", 0.95, 0.00, "疾风直刺点盾！", True),
     ],
     "double_sweep": [
-        (0.40, "SWEEP_RIGHT", "SHIELD_WIDE", 1.02, +0.08, "右翼展剑横拉！", False),
-        (0.38, "SWEEP_LEFT", "SHIELD_WIDE", 0.96, -0.04, "左侧疾风横扫！", True),
-        (0.40, "THRUST_RIGHT", "SHIELD_COUNTER_PUSH", 0.95, +0.04, "跟进二连斜劈！", True),
+        (0.44, "SWEEP_RIGHT", "SHIELD_WIDE", 1.02, +0.08, "右翼展剑横拉！", False),
+        (0.56, "SWEEP_LEFT", "SHIELD_WIDE", 0.96, -0.04, "左侧疾风横扫！", True),
+        (0.58, "THRUST_RIGHT", "SHIELD_COUNTER_PUSH", 0.95, +0.04, "跟进二连斜劈！", True),
     ],
     "bait_riposte": [
-        (0.42, "HIGH_READY", "SHIELD_TAUNT", 1.08, -0.08, "虚步诱敌深入！", False),
-        (0.38, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "回马枪闪电直刺！", True),
+        (0.46, "HIGH_READY", "SHIELD_TAUNT", 1.08, -0.06, "虚步诱敌深入！", False),
+        (0.58, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "回马枪闪电直刺！", True),
     ],
     "low_uppercut": [
-        (0.38, "FEINT_LEFT", "GUARD", 1.04, -0.08, "左晃骗盾！", False),
-        (0.40, "LOW_SWEEP", "SHIELD_WIDE", 1.00, +0.06, "快速扫下盘！", False),
-        (0.38, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "低位撩剑挑击！", True),
+        (0.42, "FEINT_LEFT", "GUARD", 1.04, -0.08, "左晃骗盾！", False),
+        (0.44, "LOW_SWEEP", "SHIELD_WIDE", 1.00, +0.06, "快速扫下盘！", False),
+        (0.56, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "低位撩剑挑击！", True),
     ],
     "cross_x_slash": [
-        (0.40, "OVERHEAD_PREP", "SHIELD_TAUNT", 1.04, +0.08, "十字斩起手蓄势！", False),
-        (0.38, "CROSS_SLASH_L", "SHIELD_WIDE", 0.96, -0.06, "斜角十字左斩！", True),
-        (0.38, "CROSS_SLASH_R", "SHIELD_COUNTER_PUSH", 0.95, +0.06, "反手交叉右劈！", True),
+        (0.44, "OVERHEAD_PREP", "SHIELD_TAUNT", 1.04, +0.06, "十字斩起手蓄势！", False),
+        (0.58, "CROSS_SLASH_L", "SHIELD_WIDE", 0.96, -0.06, "斜角十字左斩！", True),
+        (0.58, "CROSS_SLASH_R", "SHIELD_COUNTER_PUSH", 0.95, +0.06, "反手交叉右劈！", True),
     ],
     "feint_blitz": [
-        (0.38, "FEINT_RIGHT", "GUARD", 1.04, +0.08, "右虚晃晃开重心！", False),
-        (0.36, "QUICK_JAB", "SHIELD_COUNTER_PUSH", 0.95, -0.02, "闪电抢刺中路！", True),
-        (0.40, "SWEEP_LEFT", "SHIELD_WIDE", 0.96, -0.06, "衔接横扫追砍！", True),
+        (0.42, "FEINT_RIGHT", "GUARD", 1.04, +0.08, "右虚晃晃开重心！", False),
+        (0.56, "QUICK_JAB", "SHIELD_COUNTER_PUSH", 0.95, -0.02, "闪电抢刺中路！", True),
+        (0.58, "SWEEP_LEFT", "SHIELD_WIDE", 0.96, -0.06, "衔接横扫追砍！", True),
     ],
     "whirlwind_flurry": [
-        (0.40, "SPIN_FLOURISH", "SHIELD_TAUNT", 1.06, -0.08, "旋腕花式亮剑！", False),
-        (0.40, "SWEEP_RIGHT", "SHIELD_WIDE", 0.97, +0.08, "旋身右弧劈！", True),
-        (0.38, "PIERCE_THRUST", "SHIELD_BASH", 0.95, 0.00, "收尾疾刺点盾！", True),
+        (0.44, "SPIN_FLOURISH", "SHIELD_TAUNT", 1.06, -0.08, "旋腕花式亮剑！", False),
+        (0.56, "SWEEP_RIGHT", "SHIELD_WIDE", 0.97, +0.08, "旋身右弧劈！", True),
+        (0.58, "PIERCE_THRUST", "SHIELD_BASH", 0.95, 0.00, "收尾疾刺点盾！", True),
     ],
-    # 新增 8 套高观赏性剑盾绝学连招（3~4 拍连贯动作 + 贴身实触交锋距）
+    # 新增 8 套高观赏性剑盾绝学连招（完整行程大下劈 + 贴身实触交锋距）
     "infinity_flourish": [
-        (0.38, "SKY_FLOURISH_L", "SHIELD_SKY_RAISE", 1.06, -0.08, "左翼扬剑画虹！", False),
-        (0.38, "SKY_FLOURISH_R", "SHIELD_PARRY_SWEEP", 1.02, +0.08, "右翼旋腕画∞剑花！", False),
-        (0.36, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "剑花敛锋闪电直刺！", True),
-        (0.38, "SWEEP_LEFT", "SHIELD_WIDE", 0.96, -0.06, "贴身横扫追斩！", True),
+        (0.42, "SKY_FLOURISH_L", "SHIELD_SKY_RAISE", 1.06, -0.08, "左翼扬剑画虹！", False),
+        (0.42, "SKY_FLOURISH_R", "SHIELD_PARRY_SWEEP", 1.02, +0.08, "右翼旋腕画∞剑花！", False),
+        (0.58, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "剑花敛锋闪电直刺！", True),
+        (0.56, "SWEEP_LEFT", "SHIELD_WIDE", 0.96, -0.06, "贴身横扫追斩！", True),
     ],
     "dragon_ascent": [
-        (0.40, "LOW_PREP", "SHIELD_FORTRESS", 1.06, -0.08, "重盾压阵伏身蓄力！", False),
-        (0.40, "DRAGON_RISE", "SHIELD_SKY_RAISE", 0.97, +0.08, "潜龙冲天大挑斩！", True),
-        (0.38, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "顺势泰山压顶重劈！", True),
+        (0.42, "LOW_PREP", "SHIELD_FORTRESS", 1.06, -0.06, "重盾压阵伏身蓄力！", False),
+        (0.46, "DRAGON_RISE", "SHIELD_SKY_RAISE", 0.99, +0.06, "潜龙冲天高举蓄威！", False),
+        (0.60, "OVERHEAD_CLEAVE", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "顺势泰山压顶重劈！", True),
     ],
     "backhand_whip": [
-        (0.42, "BACKHAND_COIL", "SHIELD_OPEN_BAIT", 1.06, +0.10, "背剑藏锋大开中门！", False),
-        (0.38, "BACKHAND_SNAP", "SHIELD_PARRY_SWEEP", 0.96, -0.08, "反手翻腕鞭抽快斩！", True),
-        (0.38, "CROSS_SLASH_L", "SHIELD_WIDE", 0.96, +0.04, "逆向十字封喉劈！", True),
+        (0.44, "BACKHAND_COIL", "SHIELD_OPEN_BAIT", 1.06, +0.10, "背剑藏锋大开中门！", False),
+        (0.58, "BACKHAND_SNAP", "SHIELD_PARRY_SWEEP", 0.96, -0.08, "反手翻腕鞭抽快斩！", True),
+        (0.56, "CROSS_SLASH_L", "SHIELD_WIDE", 0.96, +0.04, "逆向十字封喉劈！", True),
     ],
     "tempest_four_hit": [
-        (0.36, "FEINT_LEFT", "GUARD", 1.04, -0.08, "疾步左晃夺先手！", False),
-        (0.34, "TEMPEST_HIGH", "SHIELD_FORTRESS", 0.96, +0.06, "疾风高路压顶劈！", True),
-        (0.36, "TEMPEST_LOW", "SHIELD_WIDE", 0.96, -0.06, "急落低扫下盘！", True),
-        (0.36, "QUICK_JAB", "SHIELD_BASH", 0.95, 0.00, "四连绝杀闪电点刺！", True),
+        (0.40, "FEINT_LEFT", "GUARD", 1.04, -0.08, "疾步左晃夺先手！", False),
+        (0.58, "TEMPEST_HIGH", "SHIELD_FORTRESS", 0.96, +0.06, "疾风高路压顶劈！", True),
+        (0.56, "TEMPEST_LOW", "SHIELD_WIDE", 0.96, -0.06, "急落低扫下盘！", True),
+        (0.56, "QUICK_JAB", "SHIELD_BASH", 0.95, 0.00, "四连绝杀闪电点刺！", True),
     ],
     "shield_ram_riposte": [
-        (0.40, "FENCING_EN_GARDE", "SHIELD_FORTRESS", 1.05, +0.08, "重盾铁壁稳步前压！", False),
-        (0.36, "HIGH_READY", "SHIELD_PARRY_SWEEP", 0.99, -0.08, "大弧横拨荡开来剑！", False),
-        (0.38, "FINISHER_CLEAVE", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "破防瞬间雷霆重斩！", True),
+        (0.44, "FENCING_EN_GARDE", "SHIELD_FORTRESS", 1.05, +0.06, "重盾铁壁稳步前压！", False),
+        (0.42, "HIGH_READY", "SHIELD_PARRY_SWEEP", 0.99, -0.06, "高举长剑蓄势待劈！", False),
+        (0.60, "FINISHER_CLEAVE", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "破防瞬间雷霆重劈！", True),
     ],
     "twister_waltz": [
-        (0.38, "DOUBLE_SPIN_A", "SHIELD_TAUNT", 1.06, +0.10, "左旋身双剑花舞！", False),
-        (0.38, "DOUBLE_SPIN_B", "SHIELD_PARRY_SWEEP", 1.01, -0.10, "右跨步反手旋剑！", False),
-        (0.38, "SWEEP_RIGHT", "SHIELD_WIDE", 0.96, +0.08, "弧线圆月斩腰！", True),
-        (0.38, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 0.95, -0.04, "回挑收剑点杀！", True),
+        (0.42, "DOUBLE_SPIN_A", "SHIELD_TAUNT", 1.06, +0.08, "左旋身双剑花舞！", False),
+        (0.42, "DOUBLE_SPIN_B", "SHIELD_PARRY_SWEEP", 1.01, -0.08, "右跨步反手旋剑！", False),
+        (0.58, "SWEEP_RIGHT", "SHIELD_WIDE", 0.96, +0.06, "弧线圆月斩腰！", True),
+        (0.56, "LOW_UPPERCUT", "SHIELD_COUNTER_PUSH", 0.95, -0.04, "回挑收剑点杀！", True),
     ],
     "imperial_finisher": [
-        (0.42, "FINISHER_APEX", "SHIELD_SKY_RAISE", 1.06, -0.08, "剑盾齐举高空蓄威！", False),
-        (0.38, "FINISHER_CLEAVE", "SHIELD_FORTRESS", 0.95, 0.00, "天穹绝杀凌空劈落！", True),
-        (0.38, "THRUST_RIGHT", "SHIELD_BASH", 0.96, +0.06, "斜肩追心补刺！", True),
+        (0.46, "FINISHER_APEX", "SHIELD_SKY_RAISE", 1.06, -0.06, "剑盾齐举高空蓄威！", False),
+        (0.62, "FINISHER_CLEAVE", "SHIELD_FORTRESS", 0.95, 0.00, "天穹绝杀凌空劈落！", True),
+        (0.56, "THRUST_RIGHT", "SHIELD_BASH", 0.96, +0.06, "斜肩追心补刺！", True),
     ],
     "fencer_trifecta": [
-        (0.36, "FENCING_EN_GARDE", "GUARD", 1.05, +0.08, "西洋剑士标准亮剑！", False),
-        (0.34, "QUICK_JAB", "SHIELD_WIDE", 0.97, -0.04, "前点试探佯攻！", True),
-        (0.36, "THRUST_LEFT", "SHIELD_PARRY_SWEEP", 0.96, +0.06, "左翼穿云快刺！", True),
-        (0.36, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "三连刺终结一击！", True),
+        (0.40, "FENCING_EN_GARDE", "GUARD", 1.05, +0.06, "西洋剑士标准亮剑！", False),
+        (0.54, "QUICK_JAB", "SHIELD_WIDE", 0.97, -0.04, "前点试探佯攻！", True),
+        (0.56, "THRUST_LEFT", "SHIELD_PARRY_SWEEP", 0.96, +0.06, "左翼穿云快刺！", True),
+        (0.58, "PIERCE_THRUST", "SHIELD_COUNTER_PUSH", 0.95, 0.00, "三连刺终结一击！", True),
     ],
 }
 COMBO_ZH = {
@@ -812,6 +813,7 @@ class OnboardDuelEngine(Node):
         self._map_preview_walls: list[list[float]] = self._build_map_preview_walls()
 
         # 本机传感器/诊断状态
+        self.http_port = int(getattr(args, "http_port", 8765))
         self.lock = threading.Lock()
         self.local_pose: tuple[float, float, float] | None = None
         self.duel_online = False
@@ -998,6 +1000,9 @@ class OnboardDuelEngine(Node):
         self._reloc_started_at = -math.inf
         self._reloc_done_id = 0
         self._reloc_msg = ""
+        self._show_panel_seq = 0
+        self._show_panel_req_id = 0
+        self._last_peer_show_panel_id = 0
 
         # 高层博弈流程状态
         self.phase = "IDLE"  # IDLE | LOCALIZING | READY_WAIT | COUNTDOWN | ARMING | RAISING | FIGHTING | CELEBRATING | STOWING | FINISHED | ESTOP | ERROR
@@ -1607,15 +1612,39 @@ class OnboardDuelEngine(Node):
         r_dur = dur
         if SWORD_HAND.get(self.robot_id, "right") != "left" and r_start is not None and len(r_start) >= 4:
             wf_delta = abs(float(right_t[3]) - float(r_start[3]))
-            r_dur = max(dur, 0.22 + 0.11 * wf_delta)
+            r_dur = max(dur, 0.26 + 0.22 * wf_delta)
         self.impact_det.notify_arm_command(now)
         with self.lock:
             self._arm_target_r = tuple(float(v) for v in right_t)
             self._arm_target_l = tuple(float(v) for v in left_t)
             self._arm_target_due_at = now + max(r_dur, dur)
-        self.right_arm.send_goal_async(_arm_goal(RIGHT_ARM_JOINTS, right_t, r_dur, start_positions=r_start))
-        self.left_arm.send_goal_async(_arm_goal(LEFT_ARM_JOINTS, left_t, dur, start_positions=l_start))
+        r_fut = self.right_arm.send_goal_async(_arm_goal(RIGHT_ARM_JOINTS, right_t, r_dur, start_positions=r_start))
+        l_fut = self.left_arm.send_goal_async(_arm_goal(LEFT_ARM_JOINTS, left_t, dur, start_positions=l_start))
+        r_fut.add_done_callback(lambda f, pose=sword_pose: self._log_arm_goal_ack("right", pose, f))
+        l_fut.add_done_callback(lambda f, pose=shield_pose: self._log_arm_goal_ack("left", pose, f))
         self.arm_commands += 1
+
+    def _log_arm_goal_ack(self, side: str, pose: str, fut) -> None:
+        try:
+            handle = fut.result()
+            if not handle.accepted:
+                self.get_logger().warning(f"{side}_arm goal REJECTED for pose={pose}")
+                return
+            res_fut = handle.get_result_async()
+            res_fut.add_done_callback(lambda rf, s=side, p=pose: self._log_arm_goal_res(s, p, rf))
+        except Exception as exc:
+            self.get_logger().warning(f"{side}_arm goal ack error ({pose}): {exc}")
+
+    def _log_arm_goal_res(self, side: str, pose: str, fut) -> None:
+        try:
+            res = fut.result().result
+            # 0=SUCCESSFUL, -4=PATH_TOLERANCE_VIOLATED, -5=GOAL_TOLERANCE_VIOLATED
+            if res.error_code not in (0,):
+                self.get_logger().warning(
+                    f"{side}_arm goal aborted ({pose}): code={res.error_code} msg={res.error_string}"
+                )
+        except Exception:
+            pass
 
     def _local_disable_now(self):
         """并发下发零速与 arbiter/bridge 双重禁用（非阻塞，< 15 ms 生效）。"""
@@ -1721,6 +1750,13 @@ class OnboardDuelEngine(Node):
                 if self.phase == "IDLE" and (not old_ip or old_ip != self.peer_ip):
                     self.last_event = f"📡 已自动发现并锁连对端 {self.peer_id} ({self.peer_ip})"
             mtype = msg.get("t")
+            if mtype == "show_panel":
+                ev_id = int(msg.get("ev_id", 0))
+                if ev_id and ev_id != self._last_peer_show_panel_id:
+                    self._last_peer_show_panel_id = ev_id
+                    self.trigger_show_panel(broadcast_peer=False)
+                if self.standalone:
+                    continue
             if self.standalone:
                 # 雷达自主模式：仅处理极轻量「同步起跑 / 同步停机」事件，绝不依赖心跳
                 if mtype == "sa_start":
@@ -1842,13 +1878,21 @@ class OnboardDuelEngine(Node):
         return (1.08, "均势博弈")
 
     def _vision_adapt_strike(self, now: float) -> tuple[str, str]:
+        if self._agent_combo_name in (
+            "overhead_cleave",
+            "imperial_finisher",
+            "dragon_ascent",
+            "shield_ram_riposte",
+            "tempest_four_hit",
+        ):
+            return ("", "")
         if self._vision_fresh(now) and self.vision_opp_shield_ok:
+            if self.vision_open_side == "HIGH":
+                return ("OVERHEAD_CLEAVE", "高位空档")
             if self.vision_open_side == "LEFT":
                 return (self._rng.choice(["SWEEP_LEFT", "THRUST_LEFT"]), "左空档")
             if self.vision_open_side == "RIGHT":
                 return (self._rng.choice(["SWEEP_RIGHT", "THRUST_RIGHT"]), "右空档")
-            if self.vision_open_side == "HIGH":
-                return ("OVERHEAD_CLEAVE", "高位空档")
         return ("", "")
 
     def _start_standalone_countdown(self, cd_s: float, event_msg: str) -> tuple[bool, str]:
@@ -2269,6 +2313,35 @@ class OnboardDuelEngine(Node):
             self._udp_send({"t": "auto_loop", "rid": self.robot_id, "enabled": flag})
         return {"ok": True, "auto_loop_enabled": self.auto_loop_enabled}
 
+    def trigger_show_panel(self, *, broadcast_peer: bool = True) -> dict:
+        """通过手机/Web 一键唤醒并置顶本机与对端物理触屏控制面板。"""
+        with self.lock:
+            self._show_panel_seq += 1
+            seq = self._show_panel_seq
+            req_id = 0
+            if broadcast_peer:
+                self._show_panel_req_id += 1
+                req_id = self._show_panel_req_id
+            peer_ip = self.peer_ip
+        if broadcast_peer:
+            for _ in range(3):
+                self._udp_send({"t": "show_panel", "rid": self.robot_id, "ev_id": req_id})
+            if peer_ip:
+                def _notify_peer_http(ip: str, port: int):
+                    try:
+                        req = urllib.request.Request(
+                            f"http://{ip}:{port}/show_panel?from_peer=1",
+                            data=b"{}",
+                            headers={"Content-Type": "application/json"},
+                            method="POST",
+                        )
+                        urllib.request.urlopen(req, timeout=0.8).read()
+                    except Exception:
+                        pass
+
+                threading.Thread(target=_notify_peer_http, args=(peer_ip, self.http_port), daemon=True).start()
+        return {"ok": True, "show_panel_seq": seq, "message": "已下发双车屏幕界面唤醒指令"}
+
     def trigger_start_both(self) -> dict:
         """手机/Web 遥控一键双车同步开战（Master 直接开局，Follower 通知 Master 开局）。"""
         if self.standalone:
@@ -2402,17 +2475,17 @@ class OnboardDuelEngine(Node):
         self.dynamic_strike_pose = ""
 
     def _trigger_combat_reaction(self, now: float, *, winner: str, was_block: bool) -> None:
-        """命中/格挡瞬间触发 0.22~0.38s 情绪微动作反馈（紧急脱钩优先）。"""
+        """命中/格挡瞬间触发 0.22~0.38s 情绪微动作反馈（不打断胜方自己的完整下劈动作）。"""
         if now < self._recoil_until or self.phase != "FIGHTING":
             return
         if was_block and (winner == self.robot_id or winner == ""):
             self._react_mode = "jar"
             self._react_until = now + (0.22 if winner == "" else 0.28)
-            self._set_arms("GUARD", "SHIELD_JAR", 0.22, force=True)
+            self._set_arms("GUARD", "SHIELD_JAR", 0.24, force=True)
         elif winner and winner != self.robot_id and not was_block:
             self._react_mode = "flinch"
-            self._react_until = now + 0.38
-            self._set_arms("HIT_FLINCH", "SHIELD_FLINCH", 0.26, force=True)
+            self._react_until = now + 0.36
+            self._set_arms("HIT_FLINCH", "SHIELD_FLINCH", 0.28, force=True)
 
     def _begin_master_countdown(self, now: float, *, auto_loop: bool, event_text: str) -> None:
         self.match_id += 1
@@ -2677,7 +2750,7 @@ class OnboardDuelEngine(Node):
         else:
             self._agent_footwork = rng.choice(["press_stalk", "angle_step", "flank_cut", "bait_pause"])
         self._agent_orbit_dir = rng.choice([-1.0, 1.0])
-        self._agent_footwork_until = now + rng.uniform(0.65, 1.10)
+        self._agent_footwork_until = now + rng.uniform(0.45, 0.72)
         to_mid_x = self.mid[0] - my_pose[0]
         to_mid_y = self.mid[1] - my_pose[1]
         open_side = 1.0 if (to_mid_x * lx + to_mid_y * ly) >= 0.0 else -1.0
@@ -2769,6 +2842,13 @@ class OnboardDuelEngine(Node):
             and max(SA_TOO_CLOSE_M, 0.88) <= dist <= 1.40
             and wall_clear >= 0.38
             and (not math.isfinite(raw_min_r) or raw_min_r >= 0.44)
+        )
+        arm_commit_safe = (
+            opp_age < 0.6
+            and yaw_err_deg <= 42.0
+            and max(SA_TOO_CLOSE_M, 0.84) <= dist <= 1.45
+            and wall_clear >= 0.34
+            and (not math.isfinite(raw_min_r) or raw_min_r >= 0.40)
         )
 
         # 记忆对手高频来剑方位（仅统计正在挥动中的真实威胁，防静物背景污染防守偏好）
@@ -2890,7 +2970,7 @@ class OnboardDuelEngine(Node):
                 if nxt[6] and not arm_attack_safe:
                     self._set_arms("HIGH_READY", "GUARD", 0.42, force=True)
                 else:
-                    self._set_arms(sw, nxt[2], max(0.32, nxt[0] * 0.78), force=True)
+                    self._set_arms(sw, nxt[2], max(0.36, nxt[0] * 0.90), force=True)
             elif elapsed >= 2.2 and dist > 1.18:
                 self._agent_state = "approach"
                 self._agent_state_since = now
@@ -2899,23 +2979,24 @@ class OnboardDuelEngine(Node):
             steps = SA_COMBOS.get(self._agent_combo_name, SA_COMBOS["pierce_lunge"])
             step = steps[min(self._agent_combo_idx, len(steps) - 1)]
             step_dur, sw_pose, sh_pose, combo_target_d, combo_lat_off, label, is_hit = step
-            self._agent_striking = bool(is_hit and arm_attack_safe)
+            self._agent_striking = bool(is_hit and arm_commit_safe)
             eff_sw = (
                 self._agent_dynamic_strike
                 if (is_hit and self._agent_dynamic_strike in RIGHT_ARM_POSES)
                 else sw_pose
             )
-            if is_hit and not arm_attack_safe:
+            if is_hit and not arm_commit_safe:
                 self._set_arms("HIGH_READY", "GUARD", 0.42)
             else:
-                self._set_arms(eff_sw, sh_pose, max(0.32, step_dur * 0.78))
+                self._set_arms(eff_sw, sh_pose, max(0.36, step_dur * 0.90))
 
             shield_hit_now = (now - self.last_impact_at) < 0.35 and self.last_impact_kind == "shield_block"
             sword_hit_now = (now - self.last_impact_at) < 0.35 and self.last_impact_kind in ("sword_hit", "sword_recoil")
             vis_hit = self._vision_fresh(now) and self.vision_contact
             step_elapsed = now - self._agent_combo_step_since
-            early_done = (sword_hit_now and step_elapsed >= 0.24) or (shield_hit_now and step_elapsed >= 0.32)
-            if early_done or (step_elapsed >= step_dur):
+            min_wait_s = max(step_dur, (self._arm_target_due_at - self._agent_combo_step_since) + 0.04)
+            early_done = (sword_hit_now and step_elapsed >= 0.34) or (shield_hit_now and step_elapsed >= 0.36)
+            if early_done or (step_elapsed >= min_wait_s):
                 if (self._agent_combo_idx + 1 < len(steps)) and not shield_hit_now:
                     self._agent_combo_idx += 1
                     self._agent_combo_step_since = now
@@ -2929,7 +3010,7 @@ class OnboardDuelEngine(Node):
                     if nxt[6] and not arm_attack_safe:
                         self._set_arms("HIGH_READY", "GUARD", 0.42, force=True)
                     else:
-                        self._set_arms(n_sw, nxt[2], max(0.32, nxt[0] * 0.78), force=True)
+                        self._set_arms(n_sw, nxt[2], max(0.36, nxt[0] * 0.90), force=True)
                 else:
                     self._match_attacks += 1
                     if standalone:
@@ -3266,9 +3347,9 @@ class OnboardDuelEngine(Node):
             )
 
             a_swing_done = a_stk and (
-                now >= self._arm_target_due_at - 0.10 or (now - self._agent_strike_since) >= 0.24
+                now >= self._arm_target_due_at - 0.02 and (now - self._agent_strike_since) >= 0.48
             )
-            b_swing_done = b_stk and (now - self._peer_strike_since >= 0.26)
+            b_swing_done = b_stk and (now - self._peer_strike_since >= 0.50)
             if (a_stk or b_stk) and dist <= 1.12 and (now - self.last_clash_at >= 1.15):
                 if a_imp or b_imp or (dist <= 1.04 and ((a_reach and a_swing_done) or (b_reach and b_swing_done))):
                     was_block = False
@@ -3977,6 +4058,7 @@ class OnboardDuelEngine(Node):
                     "arms_ready": self._arms_ready(),
                     "motion_enabled": self.actuator_enabled,
                     "actuator_enabled": self.actuator_enabled,
+                    "show_panel_seq": self._show_panel_seq,
                     "last_event": self.last_event,
                     "error_msg": self.error_msg,
                 }
@@ -4072,6 +4154,7 @@ class OnboardDuelEngine(Node):
                     else (self._peer_auto_loop_rem_s if (not self.is_master and self.auto_loop_enabled and self.phase == "FINISHED") else 0.0)
                 ),
                 "auto_loop_wait_reason": self._auto_loop_wait_reason if (self.auto_loop_enabled and self.phase == "FINISHED") else "",
+                "show_panel_seq": self._show_panel_seq,
                 "last_event": self.last_event,
                 "error_msg": self.error_msg,
             }
@@ -4177,6 +4260,7 @@ body{margin:0;padding:12px;background:var(--bg);color:var(--txt);font-family:-ap
 <button id="btn_estop" class="btn btn-estop" onclick="post('/estop',{reason:'手机网页急停触发'})">■ 紧急停止 (E-STOP)</button>
 <button id="btn_start" class="btn btn-start" onclick="onStart()">▶ 一键双车同步开战</button>
 <button id="btn_loop" class="btn btn-loop" onclick="toggleLoop()">🔁 展厅自动循环：关闭</button>
+<button id="btn_show_panel" class="btn btn-loop" style="border-color:#38bdf8;color:#e0f2fe" onclick="post('/show_panel',{})">🖥 一键唤醒 AB 屏幕界面</button>
 
 <div class="row2">
   <button id="btn_reloc" class="btn-sm" onclick="post('/reloc',{})">◎ 锁定对手</button>
@@ -4466,6 +4550,9 @@ def _start_http_server(engine: OnboardDuelEngine, port: int):
                 self._reply(200, engine.set_arms_enabled(bool(body.get("enabled", True))))
             elif path == "/auto_loop":
                 self._reply(200, engine.set_auto_loop(bool(body.get("enabled", False))))
+            elif path == "/show_panel":
+                from_peer = "from_peer=1" in self.path
+                self._reply(200, engine.trigger_show_panel(broadcast_peer=not from_peer))
             else:
                 self._reply(404, {"error": "not found"})
 
