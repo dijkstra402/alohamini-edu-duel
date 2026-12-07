@@ -5,6 +5,8 @@ set -u
 export ONBOARD_DIR="${ONBOARD_DIR:-$HOME/alohamini-duel-onboard}"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export PULSE_SERVER="${PULSE_SERVER:-127.0.0.1}"
+export LANG="${LANG:-C.UTF-8}"
+export LC_CTYPE="${LC_CTYPE:-C.UTF-8}"
 [ -S "$XDG_RUNTIME_DIR/bus" ] && export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 [ -f "$HOME/.Xauthority" ] && export XAUTHORITY="$HOME/.Xauthority"
 [ -S "$XDG_RUNTIME_DIR/wayland-0" ] && export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
@@ -48,7 +50,14 @@ if [ -z "${DISPLAY:-}" ] || ! display_ready "$DISPLAY"; then
 fi
 
 PANEL_PY=""
-for cand in "$HOME/miniconda3/envs/alohamini_host/bin/python" "/usr/bin/python3" "python3"; do
+# AidLux (Ubuntu 22.04 Tk 8.6.12) 的系统 /usr/bin/python3 在 create_polygon(..., smooth=True) 处会 SIGSEGV，
+# 因此 AidLux 上优先使用 conda 环境的 Tk；树莓派上优先选择系统 Python3（自带 Xft/Noto CJK 矢量字体支持）。
+if [ -x /usr/local/bin/aidluxctl ]; then
+  cands=("$HOME/miniconda3/envs/alohamini_host/bin/python" "/usr/bin/python3" "python3")
+else
+  cands=("/usr/bin/python3" "python3" "$HOME/miniconda3/envs/alohamini_host/bin/python")
+fi
+for cand in "${cands[@]}"; do
   if command -v "$cand" >/dev/null 2>&1 || [ -x "$cand" ]; then
     if "$cand" -c "import tkinter" >/dev/null 2>&1; then
       PANEL_PY="$cand"
