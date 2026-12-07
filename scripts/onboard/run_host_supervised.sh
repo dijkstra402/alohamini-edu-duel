@@ -131,31 +131,48 @@ ensure_arm_ports_present() {
 
 precheck_grippers() {
   local rc=0
-  CAL_FILE="$CAL_FILE" timeout -k 1 6 "$HOST_PY" - << 'PY' >>"$LOG_FILE" 2>&1 || rc=$?
+  CAL_FILE="$CAL_FILE" timeout -k 1 10 "$HOST_PY" - << 'PY' >>"$LOG_FILE" 2>&1 || rc=$?
 import json, os, time
 try:
     import scservo_sdk as scs
     cal = json.load(open(os.environ["CAL_FILE"]))
     for side, dev in (("left", "/dev/am_arm_follower_left"), ("right", "/dev/am_arm_follower_right")):
-        g = cal.get(side, {}).get("motors", {}).get(f"arm_{side}_gripper") or cal.get(f"arm_{side}_gripper")
-        if not g:
-            continue
-        lo, hi = int(g["range_min"]), int(g["range_max"])
+        motors = cal.get(side, {}).get("motors", {}) if isinstance(cal.get(side), dict) else {}
+        g = motors.get(f"arm_{side}_gripper") or cal.get(f"arm_{side}_gripper")
         ph = scs.PortHandler(dev); pk = scs.PacketHandler(0)
         if not (ph.openPort() and ph.setBaudRate(1000000)):
             continue
         if getattr(ph, "ser", None) is not None:
             ph.ser.timeout = 0.08
             ph.ser.write_timeout = 0.15
-        pos, rc_r, _ = pk.read2ByteTxRx(ph, 7, 56)
-        if rc_r == 0 and (pos < lo - 40 or pos > hi + 40):
-            target = (lo + 80) if pos < lo - 40 else (hi - 80)
-            print(f"[host-supervisor] {side}_gripper ID7={pos} 超出 [{lo},{hi}]，轻柔回位至 {target}...", flush=True)
-            pk.write2ByteTxRx(ph, 7, 48, 300)
-            pk.write2ByteTxRx(ph, 7, 46, 420)
-            pk.write1ByteTxRx(ph, 7, 40, 1)
-            pk.write2ByteTxRx(ph, 7, 42, target)
-            time.sleep(2.2)
+        if g:
+            lo, hi = int(g["range_min"]), int(g["range_max"])
+            pos, rc_r, _ = pk.read2ByteTxRx(ph, 7, 56)
+            if rc_r == 0 and (pos < lo - 40 or pos > hi + 40):
+                target = (lo + 80) if pos < lo - 40 else (hi - 80)
+                print(f"[host-supervisor] {side}_gripper ID7={pos} 超出 [{lo},{hi}]，轻柔回位至 {target}...", flush=True)
+                pk.write2ByteTxRx(ph, 7, 48, 300)
+                pk.write2ByteTxRx(ph, 7, 46, 420)
+                pk.write1ByteTxRx(ph, 7, 40, 1)
+                pk.write2ByteTxRx(ph, 7, 42, target)
+                time.sleep(2.2)
+        prefix = f"arm_{side}_"
+        for name, m in cal.items():
+            if not (isinstance(m, dict) and name.startswith(prefix) and name != f"arm_{side}_gripper"):
+                continue
+            mid = int(m.get("id", 0))
+            if not (1 <= mid <= 6):
+                continue
+            lo, hi = int(m["range_min"]), int(m["range_max"])
+            pos, rc_r, _ = pk.read2ByteTxRx(ph, mid, 56)
+            if rc_r == 0 and ((lo - 180 <= pos < lo) or (hi < pos <= hi + 180)):
+                target = (lo + 30) if pos < lo else (hi - 30)
+                print(f"[host-supervisor] {name} ID{mid}={pos} 轻微超限 [{lo},{hi}]，轻柔回位至 {target}...", flush=True)
+                pk.write2ByteTxRx(ph, mid, 48, 300)
+                pk.write2ByteTxRx(ph, mid, 46, 350)
+                pk.write1ByteTxRx(ph, mid, 40, 1)
+                pk.write2ByteTxRx(ph, mid, 42, target)
+                time.sleep(0.6)
         ph.closePort()
 except Exception as exc:
     print(f"[host-supervisor] precheck skipped: {exc}", flush=True)
