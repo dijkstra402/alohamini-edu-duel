@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "name": "arena_3x3_empty",
+  "revision": "synthetic-3x3",
+  "status": "complete",
+  "robot_model": "alohamini2edu",
+  "model_asset_revision": 9,
+  "created_at": "2026-12-07T08:53:56.848286+00:00",
+  "grid": "map.yaml",
+  "pose_graph": null,
+  "metadata": {
+    "map_frame": "map",
+    "odom_frame": "odom",
+    "base_frame": "base_link",
+    "generator": "scripts/onboard/generate_arena_map.py"
+  },
+  "files": {
+    "map.yaml": "a981db6d728d85d2d681191cb223732619a9583d7b1956c33cb84097c12b2bde",
+    "map.pgm": "336d59c8c2a69517c0494d07e2b76e02587caf8d534ea96c5ac4b0d548f61b99"
+  }
+}

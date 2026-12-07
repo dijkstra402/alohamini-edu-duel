@@ -5,6 +5,7 @@ set -euo pipefail
 ONBOARD_DIR="${ONBOARD_DIR:-$HOME/alohamini-duel-onboard}"
 # shellcheck source=/dev/null
 source "$ONBOARD_DIR/config.env"
+CONFIG_PEER_IP="${PEER_IP:-}"
 
 PI_PASS="${PI_PASS:-123456}"
 ENABLE_VISION="${ENABLE_VISION:-1}"
@@ -68,7 +69,7 @@ fi
 
 # 2. 自愈本机激光雷达与 IMU 传感器容器（挂载动态 /dev + cgroup 串口白名单，免疫运动 EMI 导致的 ttyUSB1->ttyUSB2 重枚举断连）
 if [ -e /dev/imu_usb ] && ! python3 -c "import os; fd=os.open('/dev/imu_usb', os.O_RDONLY|os.O_NONBLOCK); os.close(fd)" 2>/dev/null; then
-  IMU_DEV_PATH=$(udevadm info -q path -n /dev/imu_usb 2>/dev/null | sed -E 's|/tty/.*||; s|:[^/]*$||')
+  IMU_DEV_PATH=$(udevadm info -q path -n /dev/imu_usb 2>/dev/null | sed -E 's|/tty/.*||; s|/[^/]*:[^/]*$||')
   if [ -n "$IMU_DEV_PATH" ] && [ -f "/sys${IMU_DEV_PATH}/authorized" ]; then
     log "检测到 /dev/imu_usb 端点异常(Errno 5)，自动软重置 USB 端口 /sys${IMU_DEV_PATH}..."
     echo 0 | sudo tee "/sys${IMU_DEV_PATH}/authorized" >/dev/null 2>&1 || true
@@ -166,6 +167,10 @@ if [ "$MAP_FREE" = "1" ]; then
   MAP_LAUNCH_ARGS="use_map:=false"
   ONBOARD_MAP_ARGS="--no-map --virtual-size ${VIRTUAL_SIZE}"
 else
+  if [ ! -f "$ONBOARD_DIR/field/map.yaml" ] || [ ! -f "$ONBOARD_DIR/field/arena.yaml" ]; then
+    log "错误：MAP_FREE=$MAP_FREE 有图模式要求 $ONBOARD_DIR/field/map.yaml 与 arena.yaml 存在！"
+    exit 1
+  fi
   USE_MAP="true"
   MAP_LAUNCH_ARGS="use_map:=true map:=/field/map.yaml arena:=/field/arena.yaml"
   ONBOARD_MAP_ARGS="--arena /field/arena.yaml --map /field/map.yaml"
@@ -174,6 +179,7 @@ fi
 if [ "$STANDALONE" = "1" ]; then
   BIND_IP="127.0.0.1"
   PEER_IP="127.0.0.1"
+  LAUNCH_PEER_IP="127.0.0.1"
   START_BASE="false"
   EXTRA_DUEL_ARGS="--standalone ${ONBOARD_MAP_ARGS}"
   log "运行模式：100% 免联网纯激光雷达独立博弈 (start_base=false, map_free=${MAP_FREE})"
@@ -193,22 +199,26 @@ else
   fi
   LOCAL_WLAN_IP=$(ip -4 -o addr show wlan0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1 || true)
   BIND_IP="${LOCAL_WLAN_IP:-0.0.0.0}"
-  if [[ "$LOCAL_WLAN_IP" == 10.42.0.* ]]; then
+  if [ -n "$CONFIG_PEER_IP" ]; then
+    PEER_IP="$CONFIG_PEER_IP"
+    LINK_TIMEOUT="${LINK_TIMEOUT:-1.10}"
+  elif [[ "$LOCAL_WLAN_IP" == 10.42.0.* ]]; then
     PEER_IP=$([ "$ROBOT_ID" = "sword_a" ] && echo "10.42.0.2" || echo "10.42.0.1")
     LINK_TIMEOUT="${LINK_TIMEOUT:-0.95}"
   elif [[ "$LOCAL_WLAN_IP" == 192.168.3.* ]]; then
     PEER_IP=$([ "$ROBOT_ID" = "sword_a" ] && echo "192.168.3.141" || echo "192.168.3.63")
     LINK_TIMEOUT="${LINK_TIMEOUT:-1.10}"
   elif [ -n "$LOCAL_WLAN_IP" ]; then
-    PEER_IP=""
+    PEER_IP=$([ "$MAP_FREE" = "1" ] && echo "" || echo "${DEFAULT_PEER_IP:-}")
     LINK_TIMEOUT="${LINK_TIMEOUT:-1.10}"
   elif [ "$MAP_FREE" = "1" ]; then
     PEER_IP=""
     LINK_TIMEOUT="${LINK_TIMEOUT:-1.10}"
   else
-    PEER_IP="${DEFAULT_PEER_IP}"
+    PEER_IP="${DEFAULT_PEER_IP:-}"
     LINK_TIMEOUT="${LINK_TIMEOUT:-0.45}"
   fi
+  LAUNCH_PEER_IP="${PEER_IP:-127.0.0.1}"
   if [ "$MAP_FREE" = "1" ]; then
     START_BASE="false"
     EXTRA_DUEL_ARGS="${ONBOARD_MAP_ARGS}"
@@ -250,7 +260,7 @@ ros2 run tf2_ros static_transform_publisher --x 0.20 --z 0.12 --yaw 3.1415926535
 ros2 run tf2_ros static_transform_publisher --x 0.0 --y 0.0 --z 0.0 --frame-id base_link --child-frame-id imu_link &
 ros2 launch alohamini_duel duel_hw.launch.py \
   robot_id:=${ROBOT_ID} ${MAP_LAUNCH_ARGS} \
-  host:=127.0.0.1 peer_ip:=${PEER_IP} bind_ip:=${BIND_IP} bind_port:=${BIND_PORT} peer_port:=${PEER_PORT} \
+  host:=127.0.0.1 peer_ip:=${LAUNCH_PEER_IP} bind_ip:=${BIND_IP} bind_port:=${BIND_PORT} peer_port:=${PEER_PORT} \
   start_base:=${START_BASE} start_sensors:=false referee_status:=true use_nav2:=false use_rviz:=false base_only:=false \
   ekf_params:=/tmp/m4-overlay/install/alohamini_duel/share/alohamini_duel/config/ekf_duel.yaml \
   collision_params:=/tmp/m4-overlay/install/alohamini_duel/share/alohamini_duel/config/collision_duel.yaml \

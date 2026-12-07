@@ -809,6 +809,7 @@ class OnboardDuelEngine(Node):
         self.max_orbit_r = min(
             ORBIT_RADIUS_MAX, max(0.45, _wall_clearance(self.arena, self.mid) - self.wall_margin)
         )
+        self._map_preview_walls: list[list[float]] = self._build_map_preview_walls()
 
         # 本机传感器/诊断状态
         self.lock = threading.Lock()
@@ -1150,6 +1151,37 @@ class OnboardDuelEngine(Node):
             ORBIT_RADIUS_MAX, max(0.45, _wall_clearance(self.arena, self.mid) - self.wall_margin)
         )
 
+    def _build_map_preview_walls(self) -> list[list[float]]:
+        if self.map_free or self.map_data is None:
+            return []
+        ys, xs = np.nonzero(self.map_data["occ"])
+        if len(xs) == 0:
+            return []
+        res = float(self.map_data["res"])
+        ox = float(self.map_data["ox"])
+        oy = float(self.map_data["oy"])
+        h = int(self.map_data["h"])
+        step = max(1, len(xs) // 450)
+        walls: list[list[float]] = []
+        for gx, gy in zip(xs[::step][:450], ys[::step][:450]):
+            wx = ox + (float(gx) + 0.5) * res
+            wy = oy + (float(h - 1 - int(gy)) + 0.5) * res
+            lx, ly = self.arena.local((wx, wy))
+            walls.append([round(float(lx), 3), round(float(ly), 3)])
+        return walls
+
+    def get_map_preview(self) -> dict:
+        with self.lock:
+            arena = self.arena
+            walls = self._map_preview_walls
+        return {
+            "map_free": self.map_free,
+            "size": [round(float(arena.size[0]), 3), round(float(arena.size[1]), 3)],
+            "origin": [round(float(v), 4) for v in arena.origin],
+            "obstacles": [list(b) for b in arena.obstacles],
+            "walls": walls,
+        }
+
     def _on_local_status(self, msg: String):
         try:
             d = json.loads(msg.data)
@@ -1230,50 +1262,51 @@ class OnboardDuelEngine(Node):
                         self.fit_pct = 0.0
                 return
             need_fit = pose is not None and (now - self._last_fit_at >= 0.45)
-            if need_fit or self.standalone:
-                bx, by = scan_to_base_points(msg, stride=2)
-                if need_fit and pose is not None:
-                    self._last_fit_at = now
-                    fit = round(wall_fit_ratio(self.map_data, pose, bx, by) * 100.0, 1)
-                    with self.lock:
-                        self.fit_pct = fit
-                if self.standalone:
-                    # 独立于 AMCL 的原始激光底盘安全点云（无论位姿是否收敛均持续更新，剔除 r < 0.32m 自身噪声）
-                    r_all = np.hypot(bx, by)
-                    ext = r_all >= SA_RAW_SELF_R
-                    bx_e, by_e, r_e = bx[ext], by[ext], r_all[ext]
-                    intrusion_hits = int(np.sum(r_e < SA_RAW_INTRUSION_M))
-                    raw_min = float(np.min(r_e)) if len(r_e) >= 3 else math.inf
-                    det = detect_opponent_from_scan(self.arena, pose, bx, by) if pose is not None else None
-                    with self.lock:
-                        self._raw_base_pts = (bx_e, by_e)
-                        self._raw_min_r = raw_min
-                        if intrusion_hits >= 5:
-                            self._raw_intrusion_frames += 1
+            bx, by = scan_to_base_points(msg, stride=2)
+            r_all = np.hypot(bx, by)
+            ext = r_all >= SA_RAW_SELF_R
+            bx_e, by_e, r_e = bx[ext], by[ext], r_all[ext]
+            intrusion_hits = int(np.sum(r_e < SA_RAW_INTRUSION_M))
+            raw_min = float(np.min(r_e)) if len(r_e) >= 3 else math.inf
+            if need_fit and pose is not None and self.map_data is not None:
+                self._last_fit_at = now
+                fit = round(wall_fit_ratio(self.map_data, pose, bx, by) * 100.0, 1)
+            else:
+                fit = None
+            with self.lock:
+                self._raw_base_pts = (bx_e, by_e)
+                self._raw_min_r = raw_min
+                if intrusion_hits >= 5:
+                    self._raw_intrusion_frames += 1
+                else:
+                    self._raw_intrusion_frames = 0
+                if fit is not None:
+                    self.fit_pct = fit
+            if self.standalone:
+                det = detect_opponent_from_scan(self.arena, pose, bx, by) if pose is not None else None
+                with self.lock:
+                    if det is not None:
+                        ox, oy, hits = det
+                        if (
+                            self.lidar_opp_xy is not None
+                            and now - self.lidar_opp_at < 0.8
+                            and math.hypot(ox - self.lidar_opp_xy[0], oy - self.lidar_opp_xy[1]) < 0.55
+                        ):
+                            sx = 0.5 * self.lidar_opp_xy[0] + 0.5 * ox
+                            sy = 0.5 * self.lidar_opp_xy[1] + 0.5 * oy
                         else:
-                            self._raw_intrusion_frames = 0
-                        if det is not None:
-                            ox, oy, hits = det
-                            if (
-                                self.lidar_opp_xy is not None
-                                and now - self.lidar_opp_at < 0.8
-                                and math.hypot(ox - self.lidar_opp_xy[0], oy - self.lidar_opp_xy[1]) < 0.55
-                            ):
-                                sx = 0.5 * self.lidar_opp_xy[0] + 0.5 * ox
-                                sy = 0.5 * self.lidar_opp_xy[1] + 0.5 * oy
-                            else:
-                                sx, sy = ox, oy
-                            dist_now = math.hypot(sx - pose[0], sy - pose[1])
-                            if self._prev_opp_dist is not None and 0.04 <= now - self._prev_opp_at <= 0.6:
-                                raw_vc = (self._prev_opp_dist - dist_now) / (now - self._prev_opp_at)
-                                self.lidar_opp_v_close = 0.6 * self.lidar_opp_v_close + 0.4 * raw_vc
-                            else:
-                                self.lidar_opp_v_close = 0.0
-                            self._prev_opp_dist = dist_now
-                            self._prev_opp_at = now
-                            self.lidar_opp_xy = (sx, sy)
-                            self.lidar_opp_hits = hits
-                            self.lidar_opp_at = now
+                            sx, sy = ox, oy
+                        dist_now = math.hypot(sx - pose[0], sy - pose[1])
+                        if self._prev_opp_dist is not None and 0.04 <= now - self._prev_opp_at <= 0.6:
+                            raw_vc = (self._prev_opp_dist - dist_now) / (now - self._prev_opp_at)
+                            self.lidar_opp_v_close = 0.6 * self.lidar_opp_v_close + 0.4 * raw_vc
+                        else:
+                            self.lidar_opp_v_close = 0.0
+                        self._prev_opp_dist = dist_now
+                        self._prev_opp_at = now
+                        self.lidar_opp_xy = (sx, sy)
+                        self.lidar_opp_hits = hits
+                        self.lidar_opp_at = now
 
     def _on_diagnostics(self, msg: DiagnosticArray):
         for s in msg.status:
@@ -3136,6 +3169,8 @@ class OnboardDuelEngine(Node):
                 else:
                     self.last_event = f"🤝 完赛！共交锋 {self.clash_count} 回合，收剑互礼致意！"
         else:
+            if not self.map_free:
+                self.safety_guard = "贴墙警戒·电子围栏护航" if wall_clear < 0.60 else "3×3围栏AMCL+硬防撞护盾"
             self.smoothed_vel = ramped
             self._send_vel(ramped)
 
@@ -3868,6 +3903,17 @@ class OnboardDuelEngine(Node):
                     "fit_pct": self.fit_pct,
                     "peer_fit_pct": 0.0,
                     "pose": [round(v, 3) for v in self.local_pose] if self.local_pose else None,
+                    "peer_pose": (
+                        [round(float(self.lidar_opp_xy[0]), 3), round(float(self.lidar_opp_xy[1]), 3), 0.0]
+                        if opp_ok and self.lidar_opp_xy is not None
+                        else None
+                    ),
+                    "wall_clear_m": round(_wall_clearance(self.arena, self.local_pose[:2]), 2) if self.local_pose else None,
+                    "arena": {
+                        "origin": [round(float(v), 4) for v in self.arena.origin],
+                        "size": [round(float(v), 3) for v in self.arena.size],
+                        "obstacles": [list(b) for b in self.arena.obstacles],
+                    },
                     "dist_m": dist,
                     "phase": self.phase,
                     "combat_state": self.combat_state,
@@ -3919,6 +3965,15 @@ class OnboardDuelEngine(Node):
                 if self.map_free
                 else (poses is not None)
             )
+            peer_p = (
+                poses[self.peer_id]
+                if poses is not None
+                else (
+                    self.peer_pose_ros
+                    if (self.peer_pose_ros is not None and now - self.peer_pose_ros_at < 0.8)
+                    else self.peer_pose_udp
+                )
+            )
             return {
                 "standalone": False,
                 "map_free": self.map_free,
@@ -3941,6 +3996,13 @@ class OnboardDuelEngine(Node):
                 "fit_pct": self.fit_pct,
                 "peer_fit_pct": self.peer_fit_pct,
                 "pose": [round(v, 3) for v in self.local_pose] if self.local_pose else None,
+                "peer_pose": [round(float(v), 3) for v in peer_p] if peer_p else None,
+                "wall_clear_m": round(_wall_clearance(self.arena, self.local_pose[:2]), 2) if self.local_pose else None,
+                "arena": {
+                    "origin": [round(float(v), 4) for v in self.arena.origin],
+                    "size": [round(float(v), 3) for v in self.arena.size],
+                    "obstacles": [list(b) for b in self.arena.obstacles],
+                },
                 "dist_m": dist,
                 "phase": self.phase,
                 "combat_state": self.combat_state,
@@ -4036,6 +4098,9 @@ body{margin:0;padding:12px;background:var(--bg);color:var(--txt);font-family:-ap
 .bar-val{width:44px;text-align:right;color:#94a3b8;font-variant-numeric:tabular-nums}
 .th-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .th-pill{padding:3px 8px;border-radius:999px;font-size:11px;background:#132038;border:1px solid #334155;color:#cbd5e1}
+.map-wrap{display:flex;flex-direction:column;align-items:center}
+.map-head{width:100%;display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12px}
+.map-cv{width:100%;max-width:320px;aspect-ratio:1/1;background:#060b16;border-radius:12px;border:1px solid #1e293b;display:block}
 .toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:#0f172a;border:1px solid var(--cyan);color:#e2e8f0;padding:8px 16px;border-radius:999px;font-size:13px;font-weight:700;display:none;z-index:9}
 .ok{color:#34d399} .bad{color:#f87171} .warn{color:#fbbf24}
 </style>
@@ -4067,13 +4132,23 @@ body{margin:0;padding:12px;background:var(--bg);color:var(--txt);font-family:-ap
     <div class="kv"><span>电压</span><b id="a_v">--</b></div>
     <div class="kv"><span>最高温</span><b id="a_t">--</b></div>
     <div class="kv"><span>桥接/ARM</span><b id="a_ok">--</b></div>
+    <div class="kv" id="a_fit_row"><span>定位拟合</span><b id="a_fit">--</b></div>
   </div>
   <div class="card" style="margin:0">
     <div style="font-weight:800;font-size:14px" class="b" id="b_title">对手</div>
     <div class="kv"><span>电压</span><b id="b_v">--</b></div>
     <div class="kv"><span>最高温</span><b id="b_t">--</b></div>
     <div class="kv"><span>直连/桥接</span><b id="b_ok">--</b></div>
+    <div class="kv" id="b_fit_row"><span>定位拟合</span><b id="b_fit">--</b></div>
   </div>
+</div>
+
+<div class="card map-wrap">
+  <div class="map-head">
+    <span style="font-weight:800;color:var(--cyan)">🗺 实时场地战术地图</span>
+    <span id="map_badge" class="pill" style="font-size:11px;padding:2px 8px">加载中...</span>
+  </div>
+  <canvas id="arena_cv" class="map-cv" width="320" height="320"></canvas>
 </div>
 
 <button id="btn_estop" class="btn btn-estop" onclick="post('/estop',{reason:'手机网页急停触发'})">■ 紧急停止 (E-STOP)</button>
@@ -4081,7 +4156,7 @@ body{margin:0;padding:12px;background:var(--bg);color:var(--txt);font-family:-ap
 <button id="btn_loop" class="btn btn-loop" onclick="toggleLoop()">🔁 展厅自动循环：关闭</button>
 
 <div class="row2">
-  <button class="btn-sm" onclick="post('/reloc',{})">◎ 锁定对手</button>
+  <button id="btn_reloc" class="btn-sm" onclick="post('/reloc',{})">◎ 锁定对手</button>
   <button id="btn_arms" class="btn-sm" onclick="toggleArms()">⚔ 双臂挥剑：开</button>
 </div>
 
@@ -4107,7 +4182,96 @@ body{margin:0;padding:12px;background:var(--bg);color:var(--txt);font-family:-ap
 
 <script>
 let st = null;
+let mapPrev = null;
 const PHASE_ZH = {IDLE:'待机就绪',READY_WAIT:'等待同步',LOCALIZING:'锁定中',COUNTDOWN:'开战倒计时',ARMING:'使能中',RAISING:'亮剑敬礼',FIGHTING:'激战中',CELEBRATING:'赛末致意',STOWING:'安全收臂',FINISHED:'本局完赛',ESTOP:'已急停',ERROR:'异常'};
+function toArena(wx, wy, orig){
+  const ox=orig[0]||0, oy=orig[1]||0, oa=orig[2]||0, dx=wx-ox, dy=wy-oy, c=Math.cos(oa), s=Math.sin(oa);
+  return [dx*c+dy*s, -dx*s+dy*c];
+}
+function drawArena(){
+  const cv=document.getElementById('arena_cv');
+  if(!cv)return;
+  const ctx=cv.getContext('2d'), W=cv.width, H=cv.height, pad=20;
+  ctx.clearRect(0,0,W,H);
+  const ar=(st&&st.arena)||mapPrev||{origin:[0,0,0],size:[3,3],obstacles:[]};
+  const sx=Number((ar.size&&ar.size[0])||3.0), sy=Number((ar.size&&ar.size[1])||3.0);
+  const orig=ar.origin||[0,0,0];
+  const sc=Math.min((W-2*pad)/Math.max(0.5,sx),(H-2*pad)/Math.max(0.5,sy));
+  const x0=(W-sx*sc)/2, y0=(H+sy*sc)/2;
+  const px=lx=>x0+lx*sc, py=ly=>y0-ly*sc;
+
+  ctx.strokeStyle='#17253d'; ctx.lineWidth=1;
+  for(let gx=0;gx<=sx+1e-4;gx+=0.5){ctx.beginPath();ctx.moveTo(px(gx),py(0));ctx.lineTo(px(gx),py(sy));ctx.stroke();}
+  for(let gy=0;gy<=sy+1e-4;gy+=0.5){ctx.beginPath();ctx.moveTo(px(0),py(gy));ctx.lineTo(px(sx),py(gy));ctx.stroke();}
+
+  const mrg=0.48;
+  if(sx>2*mrg && sy>2*mrg){
+    ctx.save(); ctx.setLineDash([4,4]); ctx.strokeStyle='rgba(245,158,11,0.38)'; ctx.lineWidth=1.2;
+    ctx.strokeRect(px(mrg),py(sy-mrg),(sx-2*mrg)*sc,(sy-2*mrg)*sc);
+    ctx.restore();
+  }
+
+  ctx.strokeStyle='#38bdf8'; ctx.lineWidth=2.5;
+  ctx.strokeRect(px(0),py(sy),sx*sc,sy*sc);
+
+  const obs=ar.obstacles||[];
+  ctx.fillStyle='rgba(239,68,68,0.35)'; ctx.strokeStyle='#ef4444'; ctx.lineWidth=1.5;
+  for(const b of obs){
+    if(b.length===4){ctx.fillRect(px(b[0]),py(b[3]),(b[2]-b[0])*sc,(b[3]-b[1])*sc);ctx.strokeRect(px(b[0]),py(b[3]),(b[2]-b[0])*sc,(b[3]-b[1])*sc);}
+  }
+
+  const walls=(mapPrev&&Array.isArray(mapPrev.walls))?mapPrev.walls:[];
+  if(walls.length>0){
+    ctx.fillStyle='#94a3b8';
+    for(const pt of walls){ctx.fillRect(px(pt[0])-1,py(pt[1])-1,2.2,2.2);}
+  }
+
+  const isA=st?(st.robot_id==='sword_a'):true;
+  const poseSelf=st&&st.pose?st.pose:null;
+  const posePeer=st&&st.peer_pose?st.peer_pose:null;
+  const poseA=isA?poseSelf:posePeer, poseB=isA?posePeer:poseSelf;
+  let locA=null, locB=null;
+  if(poseA){const xy=toArena(poseA[0],poseA[1],orig); locA=[xy[0],xy[1],poseA[2]-(orig[2]||0)];}
+  if(poseB){const xy=toArena(poseB[0],poseB[1],orig); locB=[xy[0],xy[1],poseB[2]-(orig[2]||0)];}
+
+  if(locA&&locB){
+    ctx.save(); ctx.setLineDash([3,3]); ctx.strokeStyle='rgba(226,232,240,0.45)'; ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.moveTo(px(locA[0]),py(locA[1])); ctx.lineTo(px(locB[0]),py(locB[1])); ctx.stroke();
+    ctx.restore();
+    const d=Math.hypot(locA[0]-locB[0],locA[1]-locB[1]);
+    ctx.fillStyle='#cbd5e1'; ctx.font='11px sans-serif'; ctx.textAlign='center';
+    ctx.fillText(d.toFixed(2)+'m',(px(locA[0])+px(locB[0]))/2,(py(locA[1])+py(locB[1]))/2-6);
+  }
+
+  function drawBot(loc, col, lbl, isSelf){
+    if(!loc)return;
+    const cx=px(loc[0]), cy=py(loc[1]), r=Math.max(10,0.37*sc), yaw=loc[2];
+    ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2);
+    ctx.fillStyle=col+'33'; ctx.fill();
+    ctx.lineWidth=isSelf?2.4:1.6; ctx.strokeStyle=col; ctx.stroke();
+    const ax=cx+Math.cos(yaw)*(r+7), ay=cy-Math.sin(yaw)*(r+7);
+    ctx.beginPath(); ctx.moveTo(cx,cy); ctx.lineTo(ax,ay); ctx.strokeStyle='#f8fafc'; ctx.lineWidth=2.2; ctx.stroke();
+    ctx.fillStyle='#f8fafc'; ctx.font='bold 12px sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(lbl,cx,cy);
+  }
+  drawBot(locA,'#38bdf8','A',isA);
+  drawBot(locB,'#a855f7','B',!isA);
+
+  const badge=document.getElementById('map_badge');
+  if(badge&&st){
+    if(st.map_free){badge.textContent='免建图 '+sx.toFixed(1)+'×'+sy.toFixed(1)+'m';}
+    else{
+      const fa=isA?st.fit_pct:st.peer_fit_pct, fb=isA?st.peer_fit_pct:st.fit_pct;
+      badge.textContent=sx.toFixed(1)+'×'+sy.toFixed(1)+'m · 拟合 A:'+Number(fa||0).toFixed(0)+'% B:'+Number(fb||0).toFixed(0)+'%';
+    }
+  }
+}
+async function loadMap(){
+  try{
+    const r=await fetch('/map_preview',{cache:'no-store'});
+    if(r.ok){mapPrev=await r.json();drawArena();}
+  }catch(e){}
+}
 function vCls(v){return v<=1?'':(v<10.8?'bad':(v<11.2?'warn':'ok'));}
 function tCls(t){return t<=1?'':(t>=65?'bad':(t>=55?'warn':'ok'));}
 function showToast(m){const e=document.getElementById('toast');e.textContent=m;e.style.display='block';clearTimeout(window._tt);window._tt=setTimeout(()=>e.style.display='none',2200);}
@@ -4151,6 +4315,12 @@ async function poll(){
     const aok=st.bridge_ok&&st.arms_ready, bok=st.peer_connected&&st.peer_bridge_ok;
     const aoe=document.getElementById('a_ok');aoe.textContent=aok?'正常':'异常';aoe.className=aok?'ok':'bad';
     const boe=document.getElementById('b_ok');boe.textContent=bok?'正常':(st.peer_connected?'桥接离线':'离线');boe.className=bok?'ok':'bad';
+    document.getElementById('a_fit_row').style.display=st.map_free?'none':'flex';
+    document.getElementById('b_fit_row').style.display=st.map_free?'none':'flex';
+    document.getElementById('a_fit').textContent=Number(st.fit_pct||0).toFixed(0)+'%';
+    document.getElementById('b_fit').textContent=Number(st.peer_fit_pct||0).toFixed(0)+'%';
+    document.getElementById('btn_reloc').textContent=st.map_free?'◎ 锁定对手':'◎ 360° 自动重定位';
+    drawArena();
     const bs=document.getElementById('btn_start');
     if(st.phase==='COUNTDOWN'){bs.textContent='⏱ 倒计时 '+(Number(st.countdown_s||0).toFixed(1))+'s（点击取消）';bs.className='btn btn-warn';}
     else if(st.phase==='READY_WAIT'||st.phase==='LOCALIZING'){bs.textContent='⏳ 等待同步中（点击取消）';bs.className='btn btn-warn';}
@@ -4173,7 +4343,7 @@ async function poll(){
     document.getElementById('ai_threats').innerHTML=Object.keys(thN).map(k=>'<span class="th-pill">'+thN[k]+' '+(th[k]||0)+'%</span>').join('');
   }catch(e){document.getElementById('sub').textContent='HTTP 未连接: '+e;}
 }
-poll();setInterval(poll,500);
+loadMap();poll();setInterval(poll,500);
 </script>
 </body>
 </html>
@@ -4221,8 +4391,8 @@ def _start_http_server(engine: OnboardDuelEngine, port: int):
 
         def do_HEAD(self):
             path = self.path.split("?", 1)[0]
-            self.send_response(200 if path in ("/", "/remote", "/status") else 404)
-            self.send_header("Content-Type", "application/json; charset=utf-8" if path == "/status" else "text/html; charset=utf-8")
+            self.send_response(200 if path in ("/", "/remote", "/status", "/map_preview") else 404)
+            self.send_header("Content-Type", "application/json; charset=utf-8" if path in ("/status", "/map_preview") else "text/html; charset=utf-8")
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Connection", "close")
             self.end_headers()
@@ -4241,6 +4411,8 @@ def _start_http_server(engine: OnboardDuelEngine, port: int):
                 self._reply_html(REMOTE_HTML)
             elif path == "/status":
                 self._reply(200, engine.snapshot_status())
+            elif path == "/map_preview":
+                self._reply(200, engine.get_map_preview())
             elif path == "/favicon.ico":
                 self.send_response(204)
                 self.send_header("Connection", "close")
