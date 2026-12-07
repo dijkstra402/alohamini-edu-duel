@@ -157,6 +157,8 @@ LEFT_ARM_POSES = {
 LEFT_SHIELD_ROLL_OFFSET = {A: -1.50, B: 0.0}
 # 实测 B 车（犀牛派）持盾左腕在 +0.10~+0.18 rad 下受盾牌自重略前倾，实战盾姿叠加 -0.30 rad（~17°）使盾面微仰承接下劈
 LEFT_SHIELD_PITCH_OFFSET = {A: 0.0, B: -0.30}
+# 实测 A 车（树莓派）右臂劈砍时偏右，战斗持剑姿对正向肩偏转内收 -0.10 rad（~5.7°，限幅 >= 0.00 防左偏触发自碰护盾）
+RIGHT_SWORD_PAN_OFFSET = {A: -0.10, B: 0.0}
 _SHIELD_PITCH_EXEMPT_POSES = frozenset({
     "REST",
     "UNHOOK_SHIELD",
@@ -165,6 +167,16 @@ _SHIELD_PITCH_EXEMPT_POSES = frozenset({
     "SHIELD_VICTORY",
     "SHIELD_VICTORY_R",
     "SHIELD_SKY_RAISE",
+})
+_SWORD_PAN_EXEMPT_POSES = frozenset({
+    "REST",
+    "UNHOOK_SWORD",
+    "BOW_DEFEAT",
+    "SALUTE",
+    "SALUTE_UP",
+    "SALUTE_DROP",
+    "VICTORY_HIGH_L",
+    "VICTORY_HIGH_R",
 })
 
 
@@ -177,6 +189,16 @@ def shield_pose_targets(robot_id: str, shield_pose: str) -> tuple[float, float, 
         return base
     wf = max(-0.38, min(1.25, float(base[3]) + pitch_off))
     return (base[0], base[1], base[2], wf, base[4], base[5] + roll_off)
+
+
+def sword_pose_targets(robot_id: str, sword_pose: str) -> tuple[float, float, float, float, float, float]:
+    """返回适配对应车辆肩部水平校零的持剑右臂目标关节角（保持 right_wrist_roll=0.0）。"""
+    base = RIGHT_ARM_POSES[sword_pose]
+    pan_off = 0.0 if sword_pose in _SWORD_PAN_EXEMPT_POSES else RIGHT_SWORD_PAN_OFFSET.get(robot_id, 0.0)
+    pan = float(base[0])
+    if pan_off != 0.0 and pan > 0.0:
+        pan = max(0.0, pan + pan_off) if pan_off < 0.0 else pan + pan_off
+    return (pan, base[1], base[2], base[3], base[4], 0.0)
 
 # B 车（shield_b）：左臂直装剑持剑进攻（4号舵机 left_wrist_flex 主导 -1.10→+1.25 约135°大下劈）+ 右臂格挡防反（双腕 wrist_roll=0.0）
 LEFT_SWORD_POSES = {

@@ -74,7 +74,9 @@ from .live_match import (
     RIGHT_ARM_JOINTS,
     RIGHT_ARM_POSES,
     RIGHT_SHIELD_POSES,
+    RIGHT_SWORD_PAN_OFFSET,
     shield_pose_targets,
+    sword_pose_targets,
     SELF_HOOK_DETECT_DIST_M,
     SELF_HOOK_DETECT_DX_M,
     SELF_HOOK_PREVENT_DIST_M,
@@ -1726,7 +1728,7 @@ class OnboardDuelEngine(Node):
             left_t = LEFT_SWORD_POSES[sword_pose]
             right_t = RIGHT_SHIELD_POSES[shield_pose]
         else:
-            right_t = (*RIGHT_ARM_POSES[sword_pose][:5], 0.0)
+            right_t = sword_pose_targets(self.robot_id, sword_pose)
             left_t = shield_pose_targets(self.robot_id, shield_pose)
             if shield_pose not in (
                 "REST",

@@ -775,7 +775,7 @@ def test_live_match_stall_detector_and_honest_clash_scoring():
 def test_rhinopi_shield_pitch_offset_tilts_combat_poses_upward():
     pytest.importorskip("rclpy", reason="需要项目的 ROS 2 运行环境")
     from alohamini_duel.arena import ROBOT_IDS
-    from alohamini_duel.live_match import LEFT_ARM_POSES, shield_pose_targets
+    from alohamini_duel.live_match import LEFT_ARM_POSES, RIGHT_ARM_POSES, shield_pose_targets, sword_pose_targets
 
     a_id, b_id = ROBOT_IDS
     for sh_pose in ("GUARD", "SHIELD_FORTRESS", "BLOCK_LEFT", "BLOCK_HIGH", "SHIELD_COUNTER_PUSH"):
@@ -787,6 +787,14 @@ def test_rhinopi_shield_pitch_offset_tilts_combat_poses_upward():
         assert qb[5] == pytest.approx(LEFT_ARM_POSES[sh_pose][5])
     assert shield_pose_targets(b_id, "REST") == LEFT_ARM_POSES["REST"]
     assert shield_pose_targets(b_id, "SHIELD_BOW") == LEFT_ARM_POSES["SHIELD_BOW"]
+
+    for sw_pose in ("OVERHEAD_CLEAVE", "FINISHER_CLEAVE", "METEOR_SLAM", "QUICK_JAB", "PIERCE_THRUST", "SIDE_WALTZ_R"):
+        sa = sword_pose_targets(a_id, sw_pose)
+        sb = sword_pose_targets(b_id, sw_pose)
+        assert sa[0] < sb[0], f"{sw_pose}: expected A shoulder_pan inward (< B)"
+        assert sa[0] >= 0.0
+        assert sa[5] == 0.0
+    assert sword_pose_targets(a_id, "REST") == RIGHT_ARM_POSES["REST"]
 
 
 def test_expanded_combos_pose_integrity_and_policy_diversity():
