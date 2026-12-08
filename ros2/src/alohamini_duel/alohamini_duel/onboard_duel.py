@@ -924,6 +924,69 @@ def detect_opponent_open_space(
     return (best[0], best[1], best[2], best[3], best[4])
 
 
+def estimate_lidar_peer_pose(
+    my_pose: tuple[float, float, float],
+    amcl_peer_xy: tuple[float, float],
+    bx: np.ndarray,
+    by: np.ndarray,
+    *,
+    front_radius: float = 0.22,
+    bearing_gate_deg: float = 38.0,
+    range_pad_m: float = 0.35,
+    max_dist_delta_m: float = 0.35,
+    max_bearing_delta_deg: float = 32.0,
+    min_hits: int = 5,
+) -> tuple[float, float, int] | None:
+    """结合 AMCL 粗方向框选激光雷达对手前沿点簇，返回 (lidar_dist, bearing_rad, hits) 以抵消 AMCL 漂移。"""
+    if len(bx) < min_hits:
+        return None
+    mx, my, myaw = my_pose
+    ax, ay = amcl_peer_xy
+    c, s = math.cos(myaw), math.sin(myaw)
+    rel_x = c * (ax - mx) + s * (ay - my)
+    rel_y = -s * (ax - mx) + c * (ay - my)
+    amcl_dist = math.hypot(rel_x, rel_y)
+    if not (0.50 <= amcl_dist <= 2.30):
+        return None
+    amcl_bearing = math.atan2(rel_y, rel_x)
+
+    r = np.hypot(bx, by)
+    ang = np.arctan2(by, bx)
+    ang_diff = np.abs((ang - amcl_bearing + math.pi) % (2.0 * math.pi) - math.pi)
+    mask = (ang_diff <= math.radians(bearing_gate_deg)) & (r >= 0.42) & (r <= min(amcl_dist + range_pad_m, 2.35))
+    if int(np.sum(mask)) < min_hits:
+        return None
+
+    bx_s, by_s, r_s = bx[mask], by[mask], r[mask]
+    order = np.argsort(r_s)
+    r0 = float(r_s[order[min(2, len(order) - 1)]])
+    band = r_s <= r0 + 0.24
+    if int(np.sum(band)) < min_hits:
+        return None
+
+    cbx, cby, cr = bx_s[band], by_s[band], r_s[band]
+    mean_bx = float(np.mean(cbx))
+    mean_by = float(np.mean(cby))
+    ray_len = math.hypot(mean_bx, mean_by)
+    if ray_len < 1e-4:
+        return None
+    ux_r, uy_r = mean_bx / ray_len, mean_by / ray_len
+    perp = -uy_r * cbx + ux_r * cby
+    transverse_span = float(np.max(perp) - np.min(perp))
+    if transverse_span > 0.72:
+        return None
+
+    front_r = float(np.percentile(cr, 15))
+    lidar_dist = front_r + front_radius
+    bearing_c = math.atan2(mean_by, mean_bx)
+    if (
+        abs(lidar_dist - amcl_dist) > max_dist_delta_m
+        or abs(_wrap_angle(bearing_c - amcl_bearing)) > math.radians(max_bearing_delta_deg)
+    ):
+        return None
+    return (lidar_dist, bearing_c, int(len(cr)))
+
+
 class OnboardDuelEngine(Node):
     def __init__(self, args):
         super().__init__(f"duel_onboard_{args.robot_id}")
@@ -1084,6 +1147,10 @@ class OnboardDuelEngine(Node):
         self.lidar_opp_v_close = 0.0
         self.lidar_opp_dist = 0.0
         self.lidar_opp_err_deg = 180.0
+        self._lidar_peer_dist: float = 0.0
+        self._lidar_peer_bearing: float = 0.0
+        self._lidar_peer_at: float = -math.inf
+        self._lidar_peer_hits: int = 0
         self._prev_opp_dist: float | None = None
         self._prev_opp_at = -math.inf
         self._opp_still_xy: tuple[float, float] | None = None
@@ -1434,6 +1501,21 @@ class OnboardDuelEngine(Node):
                     self._raw_intrusion_frames = 0
                 if fit is not None:
                     self.fit_pct = fit
+            if not self.standalone and pose is not None and opp_pose_fit is not None:
+                est = estimate_lidar_peer_pose(pose, opp_pose_fit[:2], bx_e, by_e)
+                if est is not None:
+                    ld, lb, lhits = est
+                    with self.lock:
+                        if (now - self._lidar_peer_at) < 0.8 and abs(ld - self._lidar_peer_dist) < 0.30:
+                            self._lidar_peer_dist = 0.55 * self._lidar_peer_dist + 0.45 * ld
+                            self._lidar_peer_bearing = _wrap_angle(
+                                self._lidar_peer_bearing + 0.45 * _wrap_angle(lb - self._lidar_peer_bearing)
+                            )
+                        else:
+                            self._lidar_peer_dist = ld
+                            self._lidar_peer_bearing = lb
+                        self._lidar_peer_at = now
+                        self._lidar_peer_hits = lhits
             if self.standalone:
                 det = detect_opponent_from_scan(self.arena, pose, bx, by) if pose is not None else None
                 with self.lock:
@@ -3043,6 +3125,14 @@ class OnboardDuelEngine(Node):
             with self.lock:
                 raw_pts = self._raw_base_pts
                 raw_min_r = self._raw_min_r
+                lp_dist = self._lidar_peer_dist
+                lp_brg = self._lidar_peer_bearing
+                lp_at = self._lidar_peer_at
+            if not self.map_free and (now - lp_at) < 0.65 and lp_dist >= 0.60:
+                peer_pose_xy = (
+                    my_pose[0] + lp_dist * math.cos(my_pose[2] + lp_brg),
+                    my_pose[1] + lp_dist * math.sin(my_pose[2] + lp_brg),
+                )
 
         dx = peer_pose_xy[0] - my_pose[0]
         dy = peer_pose_xy[1] - my_pose[1]
@@ -3534,7 +3624,14 @@ class OnboardDuelEngine(Node):
                     self.last_event = f"🤝 完赛！共交锋 {self.clash_count} 回合，收剑互礼致意！"
         else:
             if not self.map_free:
-                self.safety_guard = "贴墙警戒·电子围栏护航" if wall_clear < 0.60 else "3×3围栏AMCL+硬防撞护盾"
+                with self.lock:
+                    lp_active = (now - self._lidar_peer_at) < 0.65
+                if wall_clear < 0.60:
+                    self.safety_guard = "贴墙警戒·电子围栏护航"
+                elif lp_active:
+                    self.safety_guard = "3×3围栏AMCL+雷达近距闭环"
+                else:
+                    self.safety_guard = "3×3围栏AMCL+硬防撞护盾"
             self.smoothed_vel = ramped
             self._send_vel(ramped)
 
@@ -3573,6 +3670,15 @@ class OnboardDuelEngine(Node):
         poses = self._get_poses()
         if poses is not None:
             pa, pb = poses[A], poses[B]
+            if not self.map_free:
+                with self.lock:
+                    lp_d, lp_b, lp_at = self._lidar_peer_dist, self._lidar_peer_bearing, self._lidar_peer_at
+                if (now - lp_at) < 0.65 and lp_d >= 0.60:
+                    pb = (
+                        pa[0] + lp_d * math.cos(pa[2] + lp_b),
+                        pa[1] + lp_d * math.sin(pa[2] + lp_b),
+                        pb[2],
+                    )
             dist = math.dist(pa[:2], pb[:2])
             yaw_ab = math.atan2(pb[1] - pa[1], pb[0] - pa[0])
             yaw_ba = _wrap_angle(yaw_ab + math.pi)
@@ -4091,52 +4197,66 @@ class OnboardDuelEngine(Node):
                     self._ref_last_event = f"完赛！最终比分 A {self.scores[A]} : {self.scores[B]} B（双车已停稳禁用）"
                     self.last_event = self._ref_last_event
 
-            elif self.phase == "FINISHED" and self.auto_loop_enabled:
-                if self._auto_loop_next_at <= 0.0:
-                    self._auto_loop_next_at = now + AUTO_LOOP_REST_S
-                my_v, peer_v = float(self.battery_v), float(self.peer_battery_v)
-                low_v = (1.0 < my_v < AUTO_LOOP_MIN_VOLT) or (1.0 < peer_v < AUTO_LOOP_MIN_VOLT)
-                if low_v:
-                    if self._al_volt_low_since < 0:
-                        self._al_volt_low_since = now
-                else:
-                    self._al_volt_low_since = -math.inf
-                if low_v and (now - self._al_volt_low_since >= 3.0):
-                    self._al_volt_low_since = -math.inf
-                    self.set_auto_loop(False)
-                    self._ref_last_event = (
-                        f"🔋 电量偏低（A {my_v:.1f}V / B {peer_v:.1f}V < {AUTO_LOOP_MIN_VOLT:.1f}V），自动循环已停止休眠，请换电！"
-                    )
-                    self.last_event = self._ref_last_event
-                elif now >= self._auto_loop_next_at:
-                    poses = self._get_poses()
-                    dist = math.dist(poses[A][:2], poses[B][:2]) if poses else math.inf
-                    with self.lock:
-                        bystander = (self._raw_min_r < 0.55) or (self._raw_intrusion_frames > 0)
-                    if bystander:
-                        self._auto_loop_wait_reason = "前方有观众靠近，等待清空后自动开下一局..."
-                        self._ref_last_event = f"🔁 {self._auto_loop_wait_reason}"
-                        self.last_event = self._ref_last_event
-                    elif not (
-                        local_ok
-                        and peer_ok
-                        and self.duel_online
-                        and self.peer_duel_online
-                        and self._arms_ready()
-                        and poses is not None
-                        and (0.85 <= dist <= 2.10)
-                    ):
-                        self._auto_loop_wait_reason = "等待双车对正就绪后自动开下一局..."
-                        self._ref_last_event = f"🔁 {self._auto_loop_wait_reason}"
-                        self.last_event = self._ref_last_event
+            elif self.phase == "FINISHED":
+                if (
+                    self.is_master
+                    and not self.map_free
+                    and not self.standalone
+                    and (now - self.phase_since >= 1.5)
+                    and min(float(self.fit_pct), float(self.peer_fit_pct)) < 82.0
+                    and (now - self._reloc_started_at >= 12.0)
+                    and local_ok
+                    and peer_ok
+                ):
+                    self._reloc_req_id = max(self._reloc_req_id, self._reloc_handled_id) + 1
+                    self._reloc_started_at = now
+                    self._compute_local_reloc_modes(self._reloc_req_id)
+                if self.auto_loop_enabled:
+                    if self._auto_loop_next_at <= 0.0:
+                        self._auto_loop_next_at = now + AUTO_LOOP_REST_S
+                    my_v, peer_v = float(self.battery_v), float(self.peer_battery_v)
+                    low_v = (1.0 < my_v < AUTO_LOOP_MIN_VOLT) or (1.0 < peer_v < AUTO_LOOP_MIN_VOLT)
+                    if low_v:
+                        if self._al_volt_low_since < 0:
+                            self._al_volt_low_since = now
                     else:
-                        self._auto_loop_next_at = 0.0
-                        self._auto_loop_wait_reason = ""
-                        self._begin_master_countdown(
-                            now,
-                            auto_loop=True,
-                            event_text="🔁 自动循环：散热完成，3 秒后同步开始下一局！",
+                        self._al_volt_low_since = -math.inf
+                    if low_v and (now - self._al_volt_low_since >= 3.0):
+                        self._al_volt_low_since = -math.inf
+                        self.set_auto_loop(False)
+                        self._ref_last_event = (
+                            f"🔋 电量偏低（A {my_v:.1f}V / B {peer_v:.1f}V < {AUTO_LOOP_MIN_VOLT:.1f}V），自动循环已停止休眠，请换电！"
                         )
+                        self.last_event = self._ref_last_event
+                    elif now >= self._auto_loop_next_at:
+                        poses = self._get_poses()
+                        dist = math.dist(poses[A][:2], poses[B][:2]) if poses else math.inf
+                        with self.lock:
+                            bystander = (self._raw_min_r < 0.55) or (self._raw_intrusion_frames > 0)
+                        if bystander:
+                            self._auto_loop_wait_reason = "前方有观众靠近，等待清空后自动开下一局..."
+                            self._ref_last_event = f"🔁 {self._auto_loop_wait_reason}"
+                            self.last_event = self._ref_last_event
+                        elif not (
+                            local_ok
+                            and peer_ok
+                            and self.duel_online
+                            and self.peer_duel_online
+                            and self._arms_ready()
+                            and poses is not None
+                            and (0.85 <= dist <= 2.10)
+                        ):
+                            self._auto_loop_wait_reason = "等待双车对正就绪后自动开下一局..."
+                            self._ref_last_event = f"🔁 {self._auto_loop_wait_reason}"
+                            self.last_event = self._ref_last_event
+                        else:
+                            self._auto_loop_next_at = 0.0
+                            self._auto_loop_wait_reason = ""
+                            self._begin_master_countdown(
+                                now,
+                                auto_loop=True,
+                                event_text="🔁 自动循环：散热完成，3 秒后同步开始下一局！",
+                            )
 
             elif self.phase == "ESTOP" and self.auto_loop_enabled:
                 if (now - self.phase_since >= 4.0) and local_ok and peer_ok and self.duel_online and self.peer_duel_online:
@@ -4375,6 +4495,8 @@ class OnboardDuelEngine(Node):
                     "obstacles": [list(b) for b in self.arena.obstacles],
                 },
                 "dist_m": dist,
+                "lidar_peer_dist": round(self._lidar_peer_dist, 3) if (now - self._lidar_peer_at) < 1.0 else None,
+                "lidar_peer_err_deg": round(abs(math.degrees(self._lidar_peer_bearing)), 1) if (now - self._lidar_peer_at) < 1.0 else None,
                 "phase": self.phase,
                 "combat_state": self.combat_state,
                 "local_ready": self.local_ready,

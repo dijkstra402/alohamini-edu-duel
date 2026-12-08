@@ -911,3 +911,32 @@ def test_master_match_id_advances_past_peer_after_restart():
     assert b_eng.match_id == a_eng.match_id
     assert b_eng.phase == "COUNTDOWN"
     assert b_eng.error_msg == ""
+
+
+def test_lidar_peer_pose_compensates_amcl_drift_and_rejects_wall():
+    pytest.importorskip("rclpy", reason="需要项目的 ROS 2 运行环境")
+    import numpy as np
+    from alohamini_duel.onboard_duel import estimate_lidar_peer_pose
+
+    my_pose = (1.0, 1.5, 0.0)
+    # 对手真实在前方 1.03m（前沿弧在 x≈0.81m, 横向宽度 ~0.40m）
+    ys_opp = np.linspace(-0.20, 0.20, 15)
+    xs_opp = 0.81 + 0.35 * (ys_opp ** 2)
+    # 1) AMCL 漂近了 14cm 且带 20° 偏角，激光闭环应恢复出 ~1.03m 真实中心距与 ~0° 真实方位
+    amcl_drifted = (1.0 + 0.89 * math.cos(math.radians(20.0)), 1.5 + 0.89 * math.sin(math.radians(20.0)))
+    res = estimate_lidar_peer_pose(my_pose, amcl_drifted, xs_opp, ys_opp)
+    assert res is not None
+    ld, lb, hits = res
+    assert 1.00 <= ld <= 1.06
+    assert abs(math.degrees(lb)) <= 5.0
+    assert hits == 15
+
+    # 2) 连续围栏墙面（横向跨度 > 1.2m）应被拒绝返回 None
+    ys_wall = np.linspace(-0.65, 0.65, 25)
+    xs_wall = np.full_like(ys_wall, 0.81)
+    assert estimate_lidar_peer_pose(my_pose, (1.90, 1.5), xs_wall, ys_wall) is None
+
+    # 3) 超出 max_dist_delta_m 门控的异常障碍（AMCL 认为 1.60m，但 0.72m 有障碍）应被拒绝返回 None
+    xs_obs = np.full(10, 0.50)
+    ys_obs = np.linspace(-0.12, 0.12, 10)
+    assert estimate_lidar_peer_pose(my_pose, (2.60, 1.5), xs_obs, ys_obs) is None
