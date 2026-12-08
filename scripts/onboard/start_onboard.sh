@@ -201,19 +201,19 @@ else
   BIND_IP="${LOCAL_WLAN_IP:-0.0.0.0}"
   if [ -n "$CONFIG_PEER_IP" ]; then
     PEER_IP="$CONFIG_PEER_IP"
-    LINK_TIMEOUT="${LINK_TIMEOUT:-1.10}"
+    LINK_TIMEOUT="${LINK_TIMEOUT:-1.80}"
   elif [[ "$LOCAL_WLAN_IP" == 10.42.0.* ]]; then
     PEER_IP=$([ "$ROBOT_ID" = "sword_a" ] && echo "10.42.0.2" || echo "10.42.0.1")
     LINK_TIMEOUT="${LINK_TIMEOUT:-0.95}"
   elif [[ "$LOCAL_WLAN_IP" == 192.168.3.* ]]; then
     PEER_IP=$([ "$ROBOT_ID" = "sword_a" ] && echo "192.168.3.141" || echo "192.168.3.63")
-    LINK_TIMEOUT="${LINK_TIMEOUT:-1.10}"
+    LINK_TIMEOUT="${LINK_TIMEOUT:-1.80}"
   elif [ -n "$LOCAL_WLAN_IP" ]; then
     PEER_IP=$([ "$MAP_FREE" = "1" ] && echo "" || echo "${DEFAULT_PEER_IP:-}")
-    LINK_TIMEOUT="${LINK_TIMEOUT:-1.10}"
+    LINK_TIMEOUT="${LINK_TIMEOUT:-1.80}"
   elif [ "$MAP_FREE" = "1" ]; then
     PEER_IP=""
-    LINK_TIMEOUT="${LINK_TIMEOUT:-1.10}"
+    LINK_TIMEOUT="${LINK_TIMEOUT:-1.80}"
   else
     PEER_IP="${DEFAULT_PEER_IP:-}"
     LINK_TIMEOUT="${LINK_TIMEOUT:-0.45}"

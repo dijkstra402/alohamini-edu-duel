@@ -4138,6 +4138,8 @@ class OnboardDuelEngine(Node):
                     self.last_event = "🤺 双车面对面亮剑敬礼！准备入架！"
                 elif now - self.phase_since > 4.0:
                     self._enter_estop("双车同步使能超时", broadcast_peer=True)
+                elif not my_armed and (now - self._arm_req_sent_at) > 0.5 and self.duel_online:
+                    self._local_enable_now()
 
             elif self.phase == "RAISING":
                 self._tick_ceremony_raising(now, dt, self.phase_since, standalone=False)
@@ -4280,7 +4282,7 @@ class OnboardDuelEngine(Node):
                 self._agent_striking = False
                 self._send_vel(STOP)
                 if self.phase == "ARMING" and not (self.motion_enabled and self.actuator_enabled):
-                    if now - self._arm_req_sent_at > 1.0 and self.duel_online:
+                    if now - self._arm_req_sent_at > 0.5 and self.duel_online:
                         self._local_enable_now()
             elif self.phase == "FIGHTING":
                 if not (self.motion_enabled and self.actuator_enabled and self.duel_online):
