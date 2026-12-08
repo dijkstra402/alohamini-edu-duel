@@ -934,7 +934,7 @@ def estimate_lidar_peer_pose(
     bx: np.ndarray,
     by: np.ndarray,
     *,
-    front_radius: float = 0.15,
+    front_radius: float = 0.03,
     bearing_gate_deg: float = 38.0,
     range_pad_m: float = 0.35,
     max_dist_delta_m: float = 0.35,
@@ -3310,8 +3310,8 @@ class OnboardDuelEngine(Node):
         lx, ly = -uy, ux
         opp_lat_rel = (peer_pose_xy[0] - self.mid[0]) * lx + (peer_pose_xy[1] - self.mid[1]) * ly
 
-        min_arm_atk = max(SA_TOO_CLOSE_M, 0.88) if standalone else 0.82
-        min_arm_cmt = max(SA_TOO_CLOSE_M, 0.84) if standalone else 0.78
+        min_arm_atk = max(SA_TOO_CLOSE_M, 0.88) if standalone else 0.74
+        min_arm_cmt = max(SA_TOO_CLOSE_M, 0.84) if standalone else 0.70
         arm_attack_safe = (
             opp_age < 0.6
             and yaw_err_deg <= 32.0
@@ -3654,9 +3654,9 @@ class OnboardDuelEngine(Node):
         if st == "approach":
             raw_goal = (peer_pose_xy[0] - ENGAGE_DIST * ux, peer_pose_xy[1] - ENGAGE_DIST * uy)
         elif st == "aim_lock":
-            raw_goal = (peer_pose_xy[0] - 0.93 * ux, peer_pose_xy[1] - 0.93 * uy)
+            raw_goal = (peer_pose_xy[0] - 0.86 * ux, peer_pose_xy[1] - 0.86 * uy)
         elif st == "combo" and combo_target_d is not None:
-            eff_combo_d = max(0.89, combo_target_d - 0.05)
+            eff_combo_d = max(0.81, combo_target_d - 0.13)
             lat = 0.0 if self._agent_striking else combo_lat_off
             raw_goal = (
                 peer_pose_xy[0] - eff_combo_d * ux + lat * lx,
@@ -3664,10 +3664,10 @@ class OnboardDuelEngine(Node):
             )
         elif st == "block":
             # 迎剑接招：绝不后撤、绝不侧躲，稳在实触拦截距正面架盾接剑
-            td = max(0.90, min(0.94, dist))
+            td = max(0.82, min(0.86, dist))
             raw_goal = (peer_pose_xy[0] - td * ux, peer_pose_xy[1] - td * uy)
         elif st == "counter":
-            raw_goal = (peer_pose_xy[0] - 0.91 * ux, peer_pose_xy[1] - 0.91 * uy)
+            raw_goal = (peer_pose_xy[0] - 0.83 * ux, peer_pose_xy[1] - 0.83 * uy)
         elif st == "sidestep_escape":
             raw_goal = (
                 0.55 * self.mid[0] + 0.45 * (peer_pose_xy[0] - 1.04 * ux) + self._agent_escape_side * 0.35 * lx,
@@ -3684,8 +3684,8 @@ class OnboardDuelEngine(Node):
                 to_mid_x, to_mid_y = self.mid[0] - my_pose[0], self.mid[1] - my_pose[1]
                 open_side = 1.0 if (to_mid_x * lx + to_mid_y * ly) >= 0.0 else -1.0
                 raw_goal = (
-                    peer_pose_xy[0] - 0.97 * ux + open_side * 0.14 * lx,
-                    peer_pose_xy[1] - 0.97 * uy + open_side * 0.14 * ly,
+                    peer_pose_xy[0] - 0.90 * ux + open_side * 0.14 * lx,
+                    peer_pose_xy[1] - 0.90 * uy + open_side * 0.14 * ly,
                 )
         else:  # orbit
             fw = self._agent_footwork
@@ -3699,26 +3699,26 @@ class OnboardDuelEngine(Node):
                 else:
                     self._set_arms("HIGH_READY", pref_guard, 0.46)
             if fw == "bait_pause":
-                if dist > 1.02:
-                    raw_goal = (peer_pose_xy[0] - 0.94 * ux, peer_pose_xy[1] - 0.94 * uy)
+                if dist > 0.94:
+                    raw_goal = (peer_pose_xy[0] - 0.86 * ux, peer_pose_xy[1] - 0.86 * uy)
                 else:
                     raw_goal = (my_pose[0], my_pose[1])
             elif fw == "angle_step" and self._agent_anchor_xy is not None:
                 raw_goal = self._agent_anchor_xy
             elif fw == "press_stalk":
                 sway = 0.12 * math.sin(now * 2.4)
-                raw_goal = (peer_pose_xy[0] - 0.92 * ux + sway * lx, peer_pose_xy[1] - 0.92 * uy + sway * ly)
+                raw_goal = (peer_pose_xy[0] - 0.84 * ux + sway * lx, peer_pose_xy[1] - 0.84 * uy + sway * ly)
             else:
                 raw_goal = (
-                    peer_pose_xy[0] - 0.95 * ux + self._agent_orbit_dir * 0.24 * lx,
-                    peer_pose_xy[1] - 0.95 * uy + self._agent_orbit_dir * 0.24 * ly,
+                    peer_pose_xy[0] - 0.87 * ux + self._agent_orbit_dir * 0.24 * lx,
+                    peer_pose_xy[1] - 0.87 * uy + self._agent_orbit_dir * 0.24 * ly,
                 )
 
         if now >= self._recoil_until and now < self._react_until:
             if self._react_mode in ("flinch", "jar"):
                 raw_goal = (my_pose[0], my_pose[1])
 
-        min_sep = SA_HARD_SEP_M + 0.03 if standalone else 0.86
+        min_sep = SA_HARD_SEP_M + 0.03 if standalone else 0.78
         if dist < min_sep:
             raw_goal = (
                 peer_pose_xy[0] - (min_sep + 0.06) * ux,
@@ -3740,7 +3740,7 @@ class OnboardDuelEngine(Node):
         )
         desired = _body_vel_to_goal(my_pose, goal, aim_yaw, self.args.speed, self.args.yaw_speed)
 
-        too_close_m = SA_TOO_CLOSE_M if standalone else 0.81
+        too_close_m = SA_TOO_CLOSE_M if standalone else 0.74
         if dist < too_close_m:
             retreat_goal = _clamp_safe_point(
                 self.arena, self.mid, (my_pose[0] - 0.30 * ux, my_pose[1] - 0.30 * uy), self.wall_margin

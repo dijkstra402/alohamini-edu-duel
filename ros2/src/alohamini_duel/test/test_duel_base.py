@@ -919,9 +919,9 @@ def test_lidar_peer_pose_compensates_amcl_drift_and_rejects_wall():
     from alohamini_duel.onboard_duel import estimate_lidar_peer_pose
 
     my_pose = (1.0, 1.5, 0.0)
-    # 对手真实在前方 1.03m（front_radius=0.15 -> 前沿弧在 x≈0.88m, 横向宽度 ~0.40m）
+    # 对手真实在前方 1.03m（front_radius=0.03 -> 前沿弧在 x≈1.00m, 横向宽度 ~0.40m）
     ys_opp = np.linspace(-0.20, 0.20, 15)
-    xs_opp = 0.88 + 0.35 * (ys_opp ** 2)
+    xs_opp = 1.00 + 0.35 * (ys_opp ** 2)
     # 1) AMCL 漂近了 14cm 且带 20° 偏角，激光闭环应恢复出 ~1.03m 真实中心距与 ~0° 真实方位
     amcl_drifted = (1.0 + 0.89 * math.cos(math.radians(20.0)), 1.5 + 0.89 * math.sin(math.radians(20.0)))
     res = estimate_lidar_peer_pose(my_pose, amcl_drifted, xs_opp, ys_opp)
