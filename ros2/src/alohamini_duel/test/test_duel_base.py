@@ -828,3 +828,86 @@ def test_expanded_combos_pose_integrity_and_policy_diversity():
         prev = c
     assert len(set(picks)) >= 8
     assert all(picks[i] != picks[i - 1] for i in range(1, len(picks)))
+
+
+def test_master_match_id_advances_past_peer_after_restart():
+    pytest.importorskip("rclpy", reason="需要项目的 ROS 2 运行环境")
+    import threading
+    from types import SimpleNamespace
+    from alohamini_duel.onboard_duel import OnboardDuelEngine
+
+    class _DummyStall:
+        def reset(self):
+            pass
+
+    a_eng = SimpleNamespace(
+        lock=threading.Lock(),
+        is_master=True,
+        map_free=False,
+        _reloc_handled_id=0,
+        match_id=0,
+        peer_match_id=0,
+        _peer_strike_since=math.inf,
+        peer_striking=False,
+        peer_combat_state="circle",
+        peer_combo_name="pierce_lunge",
+        peer_sword_pose="GUARD",
+        peer_shield_pose="GUARD",
+        peer_impact_seq=0,
+        peer_impact_kind="",
+        peer_impact_at=-math.inf,
+        stall_det=_DummyStall(),
+        peer_max_temp_c=0.0,
+    )
+    b_eng = SimpleNamespace(
+        lock=threading.Lock(),
+        match_id=9_999_999_999_999,
+        phase="ESTOP",
+        error_msg="收到 sword_a 广播急停信号",
+        local_ready=False,
+        stall_det=_DummyStall(),
+        scores={"sword_a": 1, "shield_b": 2},
+        clash_count=5,
+        last_clash_at=10.0,
+        smoothed_vel=STOP,
+        escape_until=0.0,
+        _last_arms=("GUARD", "GUARD"),
+        _applied_counter_seq=1,
+        _applied_ref_clash_seq=1,
+        _ref_last_winner="sword_a",
+        _ref_last_was_block=False,
+        impact_count=3,
+        last_impact_at=10.0,
+        peer_impact_at=10.0,
+        countdown_end=0.0,
+        attacker="shield_b",
+        defender="sword_a",
+        streak=0,
+        last_event="",
+        combo_name="pierce_lunge",
+        combo_idx=0,
+        combo_step_since=0.0,
+        _sync_counter_seq=0,
+        _ref_clash_seq=0,
+        _ref_last_event="",
+        phase_since=0.0,
+        auto_loop_enabled=False,
+        bridge_fault=False,
+        duel_online=True,
+    )
+
+    # A 重启后 match_id=0，收到 B 上报的旧大 match_id（模拟时钟倒退或单边重启）
+    OnboardDuelEngine._on_peer_sync(a_eng, {"mid": b_eng.match_id}, 100.0)
+    assert a_eng.peer_match_id == b_eng.match_id
+
+    OnboardDuelEngine._begin_master_countdown(a_eng, 100.0, auto_loop=True, event_text="开战")
+    assert a_eng.match_id > b_eng.match_id
+
+    OnboardDuelEngine._apply_master_match(
+        b_eng,
+        {"match_id": a_eng.match_id, "phase": "COUNTDOWN", "cd": 3.0, "cl": 0, "sc": {"sword_a": 0, "shield_b": 0}},
+        100.1,
+    )
+    assert b_eng.match_id == a_eng.match_id
+    assert b_eng.phase == "COUNTDOWN"
+    assert b_eng.error_msg == ""

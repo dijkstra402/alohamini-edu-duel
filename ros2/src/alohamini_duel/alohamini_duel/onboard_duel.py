@@ -1154,6 +1154,7 @@ class OnboardDuelEngine(Node):
         )
         self.error_msg = ""
         self.match_id = 0
+        self.peer_match_id = 0
         self.countdown_end = 0.0
         self.phase_since = time.monotonic()
 
@@ -2073,7 +2074,7 @@ class OnboardDuelEngine(Node):
                 return False, "激光检测到贴身障碍(<0.42m)，请清空车周后再开战"
             self.error_msg = ""
             self.local_ready = True
-            self.match_id += 1
+            self.match_id = max(self.match_id + 1, int(time.time() * 1000))
             self.phase = "COUNTDOWN"
             self.phase_since = now
             self.countdown_end = now + max(0.3, min(3.5, cd_s))
@@ -2183,6 +2184,7 @@ class OnboardDuelEngine(Node):
 
     def _on_peer_sync(self, msg: dict, now: float):
         with self.lock:
+            self.peer_match_id = max(self.peer_match_id, int(msg.get("mid", 0) or 0))
             self.peer_ready = bool(msg.get("ready", False))
             self.peer_armed = bool(msg.get("armed", False))
             self.peer_fit_pct = float(msg.get("fit", 0.0))
@@ -2684,7 +2686,7 @@ class OnboardDuelEngine(Node):
             self._set_arms("HIT_FLINCH", "SHIELD_FORTRESS", 0.26, force=True)
 
     def _begin_master_countdown(self, now: float, *, auto_loop: bool, event_text: str) -> None:
-        self.match_id += 1
+        self.match_id = max(self.match_id + 1, self.peer_match_id + 1, int(time.time() * 1000))
         self.local_ready = True
         self._auto_loop_launch = bool(auto_loop)
         self.phase = "COUNTDOWN"
@@ -4188,6 +4190,7 @@ class OnboardDuelEngine(Node):
                 "t": "sync",
                 "rid": self.robot_id,
                 "seq": self._udp_seq,
+                "mid": self.match_id,
                 "ready": self.local_ready,
                 "armed": self.motion_enabled and self.actuator_enabled,
                 "fit": self.fit_pct,
