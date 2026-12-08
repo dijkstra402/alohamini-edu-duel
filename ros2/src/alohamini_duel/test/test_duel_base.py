@@ -1316,3 +1316,21 @@ def test_reloc_prevents_90deg_symmetry_flip_and_keeps_heading():
     finally:
         od.select_consistent_pair = orig_sel
         od.wall_fit_ratio = orig_fit
+
+    # 4) 近距对峙真解 (sep = 0.777m < 旧阈值 0.80m) 不得被丢弃，必须击败 90° 错位解 (sep = 0.841m, hab=0)
+    close_a = (1.445, 1.375, 0.13)
+    close_b_true = (2.215, 1.480, -3.01)  # dist = 0.777m
+    close_b_perp = (1.480, 2.215, -1.44)  # dist = 0.841m, A看B=0
+    pts_ca = (np.full(6, 0.78, dtype=np.float32), np.linspace(-0.08, 0.08, 6, dtype=np.float32))
+    pts_cb = (np.full(6, 0.78, dtype=np.float32), np.linspace(-0.08, 0.08, 6, dtype=np.float32))
+    c_pa, c_pb, c_hab, c_hba, _, _ = al.select_consistent_pair(
+        dummy_arena,
+        map_data,
+        [(0.64, *close_a)],
+        [(0.77, *close_b_perp), (0.74, *close_b_true)],
+        pts_ca,
+        pts_cb,
+        prev_poses=None,
+    )
+    assert c_hab >= 2 and c_hba >= 2
+    assert math.dist(c_pb[:2], close_b_true[:2]) < 0.05

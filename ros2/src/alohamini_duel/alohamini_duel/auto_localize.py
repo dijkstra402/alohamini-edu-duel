@@ -211,7 +211,7 @@ def select_consistent_pair(arena: Arena, map_data, modes_a, modes_b, pts_a, pts_
         for sb, bx_, by_, byaw in modes_b:
             pb = (bx_, by_, byaw)
             sep = math.dist((ax, ay), (bx_, by_))
-            if sep < 0.80:
+            if sep < 0.55:
                 continue
             hits_a_sees_b = opponent_hit_count(map_data, pa, (bx_, by_), *pts_a)
             hits_b_sees_a = opponent_hit_count(map_data, pb, (ax, ay), *pts_b)
@@ -219,7 +219,7 @@ def select_consistent_pair(arena: Arena, map_data, modes_a, modes_b, pts_a, pts_
             if hits_a_sees_b >= 2 and hits_b_sees_a >= 2:
                 mutual_bonus += 0.35
             elif hits_a_sees_b == 0 or hits_b_sees_a == 0:
-                mutual_bonus -= 0.30
+                mutual_bonus -= 0.80
             ang_ab = math.atan2(by_ - ay, bx_ - ax)
             ang_ba = math.atan2(ay - by_, ax - bx_)
             face_penalty = 0.03 * (_ang_diff(ayaw, ang_ab) + _ang_diff(byaw, ang_ba))
