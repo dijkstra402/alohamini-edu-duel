@@ -919,9 +919,9 @@ def test_lidar_peer_pose_compensates_amcl_drift_and_rejects_wall():
     from alohamini_duel.onboard_duel import estimate_lidar_peer_pose
 
     my_pose = (1.0, 1.5, 0.0)
-    # 对手真实在前方 1.03m（前沿弧在 x≈0.81m, 横向宽度 ~0.40m）
+    # 对手真实在前方 1.03m（front_radius=0.15 -> 前沿弧在 x≈0.88m, 横向宽度 ~0.40m）
     ys_opp = np.linspace(-0.20, 0.20, 15)
-    xs_opp = 0.81 + 0.35 * (ys_opp ** 2)
+    xs_opp = 0.88 + 0.35 * (ys_opp ** 2)
     # 1) AMCL 漂近了 14cm 且带 20° 偏角，激光闭环应恢复出 ~1.03m 真实中心距与 ~0° 真实方位
     amcl_drifted = (1.0 + 0.89 * math.cos(math.radians(20.0)), 1.5 + 0.89 * math.sin(math.radians(20.0)))
     res = estimate_lidar_peer_pose(my_pose, amcl_drifted, xs_opp, ys_opp)
@@ -1334,3 +1334,32 @@ def test_reloc_prevents_90deg_symmetry_flip_and_keeps_heading():
     )
     assert c_hab >= 2 and c_hba >= 2
     assert math.dist(c_pb[:2], close_b_true[:2]) < 0.05
+
+
+def test_arbiter_allows_close_rotation_and_lateral_footwork_while_blocking_approach(arena):
+    arbiter = VelocityArbiter(arena, max_speed=0.20, max_yaw_speed=0.82, base_radius=0.37, lookahead=0.20)
+    arbiter.enable(True)
+    pose_a = (1.45, 1.4, 0.0)
+    # d_start = 0.84m (>= 2*0.37=0.74m)，处于动态安全球之内，即使心跳确认延迟 1.2s 也不得冻住转向和侧移
+    peer_close = PeerState("会话", 1, (1.45, 2.24, -math.pi / 2), 0.8, 0.8)
+
+    rot = BodyVelocity(0.0, 0.0, 0.6)
+    arbiter.submit("duel", rot, 2.0)
+    assert arbiter.select(pose_a, peer_close, 2.0) == rot
+
+    sidestep = BodyVelocity(0.15, 0.0, 0.0)
+    arbiter.submit("duel", sidestep, 2.0)
+    assert arbiter.select(pose_a, peer_close, 2.0) == sidestep
+
+    approach = BodyVelocity(0.0, 0.15, 0.0)
+    arbiter.submit("duel", approach, 2.0)
+    assert arbiter.select(pose_a, peer_close, 2.0) == STOP
+
+    # 真正跌破物理底线 2*base_radius (0.70 < 0.74) 时，侧移也必须被拦截，仅放行明确拉大间距的后退
+    peer_too_close = PeerState("会话", 1, (1.45, 2.10, -math.pi / 2), 0.8, 0.8)
+    arbiter.submit("duel", sidestep, 2.0)
+    assert arbiter.select(pose_a, peer_too_close, 2.0) == STOP
+
+    retreat = BodyVelocity(0.0, -0.12, 0.0)
+    arbiter.submit("duel", retreat, 2.0)
+    assert arbiter.select(pose_a, peer_too_close, 2.0) == retreat
