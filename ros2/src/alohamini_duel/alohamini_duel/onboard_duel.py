@@ -1211,6 +1211,8 @@ class OnboardDuelEngine(Node):
         self._reloc_started_at = -math.inf
         self._reloc_done_id = 0
         self._reloc_msg = ""
+        self._reloc_is_silent = False
+        self._finished_reloc_done = False
         self._show_panel_seq = 0
         self._show_panel_req_id = 0
         self._last_peer_show_panel_id = 0
@@ -2364,6 +2366,32 @@ class OnboardDuelEngine(Node):
             return
         if self._reloc_local_data[0] != req_id or self._reloc_peer_data[0] != req_id:
             return
+        now_solve = time.monotonic()
+        poses_cur = self._get_poses() if hasattr(self, "_get_poses") else None
+        with self.lock:
+            is_silent = bool(getattr(self, "_reloc_is_silent", False))
+            cur_fit_a = float(getattr(self, "fit_pct", 0.0))
+            cur_fit_b = float(getattr(self, "peer_fit_pct", 0.0))
+            bearing_bad = False
+            if (
+                poses_cur is not None
+                and (now_solve - float(getattr(self, "_lidar_peer_at", -math.inf))) < 1.5
+                and float(getattr(self, "_lidar_peer_dist", 0.0)) > 0.0
+            ):
+                pa_c, pb_c = poses_cur[A], poses_cur[B]
+                amcl_b = _wrap_angle(math.atan2(pb_c[1] - pa_c[1], pb_c[0] - pa_c[0]) - pa_c[2])
+                bearing_bad = abs(math.degrees(_wrap_angle(amcl_b - self._lidar_peer_bearing))) > 25.0
+        cur_pa = poses_cur.get(A) if poses_cur else None
+        cur_pb = poses_cur.get(B) if poses_cur else None
+        prev_poses = None
+        if is_silent and not bearing_bad:
+            cand_prev = {}
+            if cur_pa is not None and cur_fit_a >= 55.0:
+                cand_prev[A] = cur_pa
+            if cur_pb is not None and cur_fit_b >= 55.0:
+                cand_prev[B] = cur_pb
+            if cand_prev:
+                prev_poses = cand_prev
         try:
             pa, pb, hab, hba, _, _ = select_consistent_pair(
                 self.arena,
@@ -2372,6 +2400,7 @@ class OnboardDuelEngine(Node):
                 self._reloc_peer_data[1],
                 self._reloc_local_data[2],
                 self._reloc_peer_data[2],
+                prev_poses=prev_poses,
             )
         except Exception as exc:
             with self.lock:
@@ -2380,6 +2409,29 @@ class OnboardDuelEngine(Node):
                     self.phase = "IDLE"
                     self.local_ready = False
             return
+        if is_silent:
+            if int(hab) < 2 or int(hba) < 2:
+                self._reloc_done_id = req_id
+                with self.lock:
+                    self.last_event = f"静默重定位互见不足(A看B={hab}, B看A={hba})，已保留原位姿"
+                return
+            if not bearing_bad:
+                jump_a = (
+                    abs(_wrap_angle(float(pa[2]) - float(cur_pa[2])))
+                    if (cur_pa is not None and cur_fit_a >= 55.0)
+                    else 0.0
+                )
+                jump_b = (
+                    abs(_wrap_angle(float(pb[2]) - float(cur_pb[2])))
+                    if (cur_pb is not None and cur_fit_b >= 55.0)
+                    else 0.0
+                )
+                max_jump = max(jump_a, jump_b)
+                if max_jump > math.radians(55.0):
+                    self._reloc_done_id = req_id
+                    with self.lock:
+                        self.last_event = f"静默重定位检测到异常朝向跳变({math.degrees(max_jump):.0f}°)，已保留原位姿"
+                    return
         self._reloc_done_id = req_id
         self._publish_initial_pose(pa)
         reloc_fit = None
@@ -2480,6 +2532,7 @@ class OnboardDuelEngine(Node):
         if self.standalone or self.map_free:
             ok, msg = self._do_map_free_lock() if self.map_free else self._do_standalone_reloc()
             return {"ok": ok, "message": msg}
+        self._reloc_is_silent = False
         self._reloc_req_id = max(self._reloc_req_id, self._reloc_handled_id) + 1
         self._reloc_started_at = time.monotonic()
         with self.lock:
@@ -2542,6 +2595,7 @@ class OnboardDuelEngine(Node):
                 self.phase = "READY_WAIT"
                 self.last_event = "本机已就绪，等待对方屏幕点击「开始博弈」..."
         if need_reloc:
+            self._reloc_is_silent = False
             self._reloc_req_id = max(self._reloc_req_id, self._reloc_handled_id) + 1
             self._reloc_started_at = time.monotonic()
             self._compute_local_reloc_modes(self._reloc_req_id)
@@ -2826,7 +2880,8 @@ class OnboardDuelEngine(Node):
             and not self.standalone
             and min(float(self.fit_pct), float(self.peer_fit_pct)) < 68.0
         ):
-            if (now - self._reloc_started_at >= 8.0) and local_ok and peer_ok:
+            if (now - self._reloc_started_at >= 12.0) and local_ok and peer_ok:
+                self._reloc_is_silent = True
                 self._reloc_req_id = max(self._reloc_req_id, self._reloc_handled_id) + 1
                 self._reloc_started_at = now
                 self._compute_local_reloc_modes(self._reloc_req_id)
@@ -4304,6 +4359,7 @@ class OnboardDuelEngine(Node):
                     self.local_ready = False
                     self.phase = "FINISHED"
                     self.phase_since = now
+                    self._finished_reloc_done = False
                     if self.auto_loop_enabled:
                         self._auto_loop_next_at = now + AUTO_LOOP_REST_S
                         self._auto_loop_wait_reason = ""
@@ -4315,16 +4371,27 @@ class OnboardDuelEngine(Node):
                     self._tick_master_auto_loop(now, local_ok, peer_ok)
 
             elif self.phase == "FINISHED":
+                poses_fin = self._get_poses()
+                bearing_bad = False
+                with self.lock:
+                    if poses_fin is not None and (now - self._lidar_peer_at) < 1.5 and self._lidar_peer_dist > 0.0:
+                        pa_f, pb_f = poses_fin[self.robot_id], poses_fin[self.peer_id]
+                        amcl_b = _wrap_angle(math.atan2(pb_f[1] - pa_f[1], pb_f[0] - pa_f[0]) - pa_f[2])
+                        bearing_bad = abs(math.degrees(_wrap_angle(amcl_b - self._lidar_peer_bearing))) > 25.0
+                need_fin_reloc = (min(float(self.fit_pct), float(self.peer_fit_pct)) < 62.0) or bearing_bad
                 if (
                     self.is_master
                     and not self.map_free
                     and not self.standalone
+                    and not self._finished_reloc_done
                     and (now - self.phase_since >= 1.5)
-                    and min(float(self.fit_pct), float(self.peer_fit_pct)) < 82.0
+                    and need_fin_reloc
                     and (now - self._reloc_started_at >= 12.0)
                     and local_ok
                     and peer_ok
                 ):
+                    self._finished_reloc_done = True
+                    self._reloc_is_silent = True
                     self._reloc_req_id = max(self._reloc_req_id, self._reloc_handled_id) + 1
                     self._reloc_started_at = now
                     self._compute_local_reloc_modes(self._reloc_req_id)
@@ -4335,6 +4402,7 @@ class OnboardDuelEngine(Node):
                 if (now - self.phase_since >= 4.0) and local_ok and peer_ok and self.duel_online and self.peer_duel_online:
                     self.phase = "FINISHED"
                     self.phase_since = now
+                    self._finished_reloc_done = False
                     self.error_msg = ""
                     self._auto_loop_next_at = now + 8.0
                     self._auto_loop_wait_reason = ""

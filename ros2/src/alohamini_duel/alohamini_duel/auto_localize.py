@@ -198,6 +198,10 @@ def find_pose_modes(arena: Arena, map_data, bx, by, *, max_modes: int = 4):
     return refined
 
 
+def _ang_diff(a: float, b: float) -> float:
+    return abs(math.atan2(math.sin(a - b), math.cos(a - b)))
+
+
 def select_consistent_pair(arena: Arena, map_data, modes_a, modes_b, pts_a, pts_b, prev_poses=None):
     """结合地图匹配分、双车互见激光回波、最小车距，从 4×4 对称模态中选出唯一物理一致位姿对。"""
     best_pair = None
@@ -212,18 +216,27 @@ def select_consistent_pair(arena: Arena, map_data, modes_a, modes_b, pts_a, pts_
             hits_a_sees_b = opponent_hit_count(map_data, pa, (bx_, by_), *pts_a)
             hits_b_sees_a = opponent_hit_count(map_data, pb, (ax, ay), *pts_b)
             mutual_bonus = 0.08 * min(hits_a_sees_b, 8) + 0.08 * min(hits_b_sees_a, 8)
+            if hits_a_sees_b >= 2 and hits_b_sees_a >= 2:
+                mutual_bonus += 0.35
+            elif hits_a_sees_b == 0 or hits_b_sees_a == 0:
+                mutual_bonus -= 0.30
+            ang_ab = math.atan2(by_ - ay, bx_ - ax)
+            ang_ba = math.atan2(ay - by_, ax - bx_)
+            face_penalty = 0.03 * (_ang_diff(ayaw, ang_ab) + _ang_diff(byaw, ang_ba))
             prior_bonus = 0.0
             if prev_poses:
                 if prev_poses.get(A) is not None:
-                    prior_bonus -= 0.04 * math.dist((ax, ay), prev_poses[A][:2])
+                    prior_bonus -= 0.12 * math.dist((ax, ay), prev_poses[A][:2])
+                    prior_bonus -= 0.28 * _ang_diff(ayaw, float(prev_poses[A][2]))
                 if prev_poses.get(B) is not None:
-                    prior_bonus -= 0.04 * math.dist((bx_, by_), prev_poses[B][:2])
+                    prior_bonus -= 0.12 * math.dist((bx_, by_), prev_poses[B][:2])
+                    prior_bonus -= 0.28 * _ang_diff(byaw, float(prev_poses[B][2]))
             else:
                 # 冷启动完全对称时轻微偏好默认半区，确保同一坐标系下稳定一致
                 prior_bonus -= 0.015 * (
                     math.dist((ax, ay), arena.starts[A][:2]) + math.dist((bx_, by_), arena.starts[B][:2])
                 )
-            total = sa + sb + mutual_bonus + prior_bonus
+            total = sa + sb + mutual_bonus + prior_bonus - face_penalty
             if total > best_total:
                 best_total = total
                 best_pair = (pa, pb, hits_a_sees_b, hits_b_sees_a, sa, sb)

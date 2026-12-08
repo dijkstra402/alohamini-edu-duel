@@ -1182,3 +1182,137 @@ def test_auto_loop_idle_start_cancel_and_follower_sync():
     assert b_eng.auto_loop_enabled is True
     assert b_eng._peer_auto_loop_rem_s == 18.5
     assert b_eng._auto_loop_wait_reason == "等待清空"
+
+
+def test_reloc_prevents_90deg_symmetry_flip_and_keeps_heading():
+    pytest.importorskip("rclpy", reason="需要项目的 ROS 2 运行环境")
+    import threading
+    from types import SimpleNamespace
+    import numpy as np
+    import alohamini_duel.auto_localize as al
+    import alohamini_duel.onboard_duel as od
+    from alohamini_duel.onboard_duel import OnboardDuelEngine
+
+    # 构造 3x3m 地图网格：内场均设为非墙区 (wall_dist_m = 1.0)
+    map_data = {
+        "ox": 0.0,
+        "oy": 0.0,
+        "res": 0.05,
+        "w": 60,
+        "h": 60,
+        "wall_dist_m": np.full((60, 60), 1.0, dtype=np.float32),
+    }
+    dummy_arena = SimpleNamespace(starts={"sword_a": (1.0, 1.5, 0.0), "shield_b": (2.2, 1.5, math.pi)})
+    # 两车相距 1.10m 正面对峙，机体系前方 +x=1.10m 处各有 6 个雷达点打中对方车体
+    pts_a = (np.full(6, 1.10, dtype=np.float32), np.linspace(-0.08, 0.08, 6, dtype=np.float32))
+    pts_b = (np.full(6, 1.10, dtype=np.float32), np.linspace(-0.08, 0.08, 6, dtype=np.float32))
+
+    true_a = (1.10, 1.50, 0.0)
+    true_b = (2.20, 1.50, math.pi)
+    # 中心旋转 -90° 的对称镜像模态，且故意给镜像 A 的墙面分比真实解高 +0.03
+    rot90_a = (1.50, 1.90, -math.pi / 2.0)
+    rot90_b = (1.50, 0.80, math.pi / 2.0)
+
+    # 1) 有先验位姿时：即使 -90° 镜像墙面分更高 (+0.03)，也不得跳偏 90°
+    pa, pb, hab, hba, _, _ = al.select_consistent_pair(
+        dummy_arena,
+        map_data,
+        [(0.95, *rot90_a), (0.92, *true_a)],
+        [(0.95, *rot90_b), (0.92, *true_b)],
+        pts_a,
+        pts_b,
+        prev_poses={"sword_a": (1.08, 1.51, 0.02), "shield_b": (2.18, 1.49, math.pi - 0.03)},
+    )
+    assert abs(pa[2] - 0.0) < 0.05
+    assert abs(abs(pb[2]) - math.pi) < 0.05
+
+    # 2) 无先验冷启动时：双向互见解 (hab>=2, hba>=2) 必须战胜单侧 0 命中的旋转镜像解
+    blind_b = (2.20, 2.20, math.pi / 2.0)  # A 朝 +x 看不到在 (2.2, 2.2) 的 B
+    pa2, pb2, hab2, hba2, _, _ = al.select_consistent_pair(
+        dummy_arena,
+        map_data,
+        [(0.93, *true_a)],
+        [(0.96, *blind_b), (0.91, *true_b)],
+        pts_a,
+        pts_b,
+        prev_poses=None,
+    )
+    assert hab2 >= 2 and hba2 >= 2
+    assert math.dist(pb2[:2], true_b[:2]) < 0.05
+
+    # 3) _try_solve_reloc 在静默与手动模式下的防呆表现
+    published = []
+    sent_udp = []
+    captured_prev = []
+
+    eng = SimpleNamespace(
+        lock=threading.Lock(),
+        robot_id="sword_a",
+        peer_id="shield_b",
+        is_master=True,
+        map_free=False,
+        phase="FINISHED",
+        local_ready=False,
+        fit_pct=78.0,
+        peer_fit_pct=88.0,
+        local_pose=(1.10, 1.50, 0.0),
+        peer_pose_ros=None,
+        peer_pose_ros_at=-math.inf,
+        peer_pose_udp=(2.20, 1.50, math.pi),
+        _lidar_peer_at=time.monotonic(),
+        _lidar_peer_dist=1.10,
+        _lidar_peer_bearing=0.0,
+        arena=dummy_arena,
+        map_data=map_data,
+        _reloc_done_id=0,
+        _reloc_is_silent=True,
+        _reloc_local_data=(1, [], pts_a),
+        _reloc_peer_data=(1, [], pts_b),
+        _last_fit_at=-math.inf,
+        _reloc_msg="",
+        last_event="",
+    )
+    eng._get_poses = lambda: OnboardDuelEngine._get_poses(eng)
+    eng._publish_initial_pose = lambda p: published.append(p)
+    eng._udp_send = lambda pkt, broadcast=False: sent_udp.append(pkt)
+
+    orig_sel = od.select_consistent_pair
+    orig_fit = od.wall_fit_ratio
+    try:
+        od.wall_fit_ratio = lambda *a, **kw: 0.90
+
+        # 3a) 静默重定位传入 prev_poses，且当返回 90° 朝向跳变解时拦截并保留原位姿
+        def _sel_jump90(*args, **kwargs):
+            captured_prev.append(kwargs.get("prev_poses"))
+            return ((1.50, 1.50, -math.pi / 2.0), (1.50, 0.50, math.pi / 2.0), 5, 5, 0.9, 0.9)
+
+        od.select_consistent_pair = _sel_jump90
+        OnboardDuelEngine._try_solve_reloc(eng, 1)
+        assert captured_prev[-1] is not None and "sword_a" in captured_prev[-1]
+        assert eng._reloc_done_id == 1
+        assert published == [] and sent_udp == []
+        assert eng.local_pose == (1.10, 1.50, 0.0)
+        assert "朝向跳变" in eng.last_event
+
+        # 3b) 静默重定位互见点数不足 (<2) 时同样拦截
+        eng._reloc_local_data = (2, [], pts_a)
+        eng._reloc_peer_data = (2, [], pts_b)
+        od.select_consistent_pair = lambda *a, **kw: ((1.12, 1.50, 0.05), (2.20, 1.50, math.pi), 1, 6, 0.9, 0.9)
+        OnboardDuelEngine._try_solve_reloc(eng, 2)
+        assert eng._reloc_done_id == 2
+        assert published == [] and sent_udp == []
+        assert "互见不足" in eng.last_event
+
+        # 3c) 手动 360° 重定位 (_reloc_is_silent=False) 应传 prev_poses=None 并允许 90° 纠偏
+        eng._reloc_is_silent = False
+        eng._reloc_local_data = (3, [], pts_a)
+        eng._reloc_peer_data = (3, [], pts_b)
+        od.select_consistent_pair = _sel_jump90
+        OnboardDuelEngine._try_solve_reloc(eng, 3)
+        assert captured_prev[-1] is None
+        assert len(published) == 1
+        assert len(sent_udp) == 5
+        assert eng.local_pose == (1.50, 1.50, -math.pi / 2.0)
+    finally:
+        od.select_consistent_pair = orig_sel
+        od.wall_fit_ratio = orig_fit
