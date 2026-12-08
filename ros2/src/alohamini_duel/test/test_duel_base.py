@@ -940,3 +940,245 @@ def test_lidar_peer_pose_compensates_amcl_drift_and_rejects_wall():
     xs_obs = np.full(10, 0.50)
     ys_obs = np.linspace(-0.12, 0.12, 10)
     assert estimate_lidar_peer_pose(my_pose, (2.60, 1.5), xs_obs, ys_obs) is None
+
+
+def test_reloc_zero_stamp_hold_window_and_localizing_start_guard():
+    pytest.importorskip("rclpy", reason="需要项目的 ROS 2 运行环境")
+    import threading
+    from types import SimpleNamespace
+    import alohamini_duel.onboard_duel as od
+    from alohamini_duel.onboard_duel import OnboardDuelEngine, RELOC_FIT_HOLD_S
+
+    published = []
+
+    class _DummyClient:
+        def service_is_ready(self):
+            return False
+
+    eng = SimpleNamespace(
+        lock=threading.Lock(),
+        robot_id="sword_a",
+        peer_id="shield_b",
+        is_master=True,
+        standalone=False,
+        map_free=False,
+        phase="LOCALIZING",
+        peer_phase="IDLE",
+        local_ready=False,
+        duel_online=True,
+        peer_duel_online=True,
+        bridge_level=0,
+        bridge_fault="",
+        peer_bridge_ok=True,
+        peer_rx_at=time.monotonic(),
+        fit_pct=35.0,
+        peer_fit_pct=90.0,
+        local_pose=(0.5, 0.5, 0.0),
+        peer_pose_ros=None,
+        peer_pose_ros_at=-math.inf,
+        peer_pose_udp=(2.2, 1.5, math.pi),
+        lidar_opp_xy=None,
+        last_scan=SimpleNamespace(angle_min=0.0, angle_increment=0.1, ranges=[]),
+        scan_rx_at=-math.inf,
+        map_data=object(),
+        arena=object(),
+        _reloc_done_id=0,
+        _reloc_local_data=(1, [], (None, None)),
+        _reloc_peer_data=(1, [], (None, None)),
+        _last_fit_at=-math.inf,
+        _raw_base_pts=(None, None),
+        _raw_min_r=math.inf,
+        _raw_intrusion_frames=0,
+        _lidar_peer_at=-math.inf,
+        _lidar_peer_dist=0.0,
+        last_event="",
+        _reloc_msg="",
+        initpose_pub=SimpleNamespace(publish=lambda m: published.append(m)),
+        amcl_update_cli=_DummyClient(),
+    )
+    eng._publish_initial_pose = lambda p: OnboardDuelEngine._publish_initial_pose(eng, p)
+    eng._udp_send = lambda payload, broadcast=False: None
+
+    # 1) _publish_initial_pose 使用零时间戳
+    OnboardDuelEngine._publish_initial_pose(eng, (1.1, 1.5, 0.0))
+    assert len(published) == 1
+    assert published[0].header.stamp.sec == 0
+    assert published[0].header.stamp.nanosec == 0
+
+    # 2) 重定位正在进行时，trigger_start_both 应明确提示重定位中，而非报拟合不足
+    res = OnboardDuelEngine.trigger_start_both(eng)
+    assert res["ok"] is False
+    assert "重定位中" in res["message"]
+
+    # 3) _try_solve_reloc 和 _on_reloc_result 应更新 local_pose 并设置保护冷却窗口，避免被 _on_scan 覆写 fit_pct
+    orig_sel = od.select_consistent_pair
+    orig_fit = od.wall_fit_ratio
+    orig_scan = od.scan_to_base_points
+    orig_valid = od.scan_has_valid_ranges
+    try:
+        od.select_consistent_pair = lambda *a, **kw: ((1.15, 1.5, 0.0), (2.2, 1.5, math.pi), 5, 5, 0, 0)
+        od.wall_fit_ratio = lambda md, pose, bx, by, exclude_xy=None: 0.92 if abs(pose[0] - 1.15) < 0.1 else 0.40
+        od.scan_to_base_points = lambda sc, stride=2: (od.np.array([1.0], dtype=od.np.float32), od.np.array([0.0], dtype=od.np.float32))
+        od.scan_has_valid_ranges = lambda sc: True
+
+        before = time.monotonic()
+        OnboardDuelEngine._try_solve_reloc(eng, 1)
+        assert eng.fit_pct == 92.0
+        assert eng.local_pose == (1.15, 1.5, 0.0)
+        assert eng._last_fit_at >= before + RELOC_FIT_HOLD_S - 0.1
+
+        # 紧接着到达的雷达帧在冷却期内不应改写 fit_pct（即使 wall_fit_ratio 若重算会变低）
+        od.wall_fit_ratio = lambda *a, **kw: 0.40
+        OnboardDuelEngine._on_scan(eng, eng.last_scan)
+        assert eng.fit_pct == 92.0
+
+        # Follower 收到 _on_reloc_result 同样设置保护窗口并更新 local_pose
+        eng.robot_id = "shield_b"
+        eng.peer_id = "sword_a"
+        eng.phase = "LOCALIZING"
+        eng._reloc_done_id = 0
+        od.wall_fit_ratio = lambda md, pose, bx, by, exclude_xy=None: 0.89
+        before_b = time.monotonic()
+        OnboardDuelEngine._on_reloc_result(
+            eng, {"req_id": 2, "shield_b": [2.25, 1.48, 3.1], "sword_a": [1.15, 1.5, 0.0], "hab": 6, "hba": 6}
+        )
+        assert eng.fit_pct == 89.0
+        assert eng.local_pose == (2.25, 1.48, 3.1)
+        assert eng._last_fit_at >= before_b + RELOC_FIT_HOLD_S - 0.1
+    finally:
+        od.select_consistent_pair = orig_sel
+        od.wall_fit_ratio = orig_fit
+        od.scan_to_base_points = orig_scan
+        od.scan_has_valid_ranges = orig_valid
+
+
+def test_auto_loop_idle_start_cancel_and_follower_sync():
+    pytest.importorskip("rclpy", reason="需要项目的 ROS 2 运行环境")
+    import threading
+    from types import SimpleNamespace
+    from alohamini_duel.onboard_duel import OnboardDuelEngine, AUTO_LOOP_IDLE_START_S
+
+    class _DummyStall:
+        def reset(self):
+            pass
+
+    relocs = []
+    sent_udp = []
+
+    a_eng = SimpleNamespace(
+        lock=threading.Lock(),
+        robot_id="sword_a",
+        peer_id="shield_b",
+        is_master=True,
+        standalone=False,
+        map_free=False,
+        phase="IDLE",
+        phase_since=0.0,
+        local_ready=False,
+        auto_loop_enabled=False,
+        _auto_loop_next_at=0.0,
+        _auto_loop_launch=False,
+        _auto_loop_wait_reason="",
+        _peer_auto_loop_rem_s=0.0,
+        _al_volt_low_since=-math.inf,
+        battery_v=11.8,
+        peer_battery_v=11.7,
+        fit_pct=45.0,
+        peer_fit_pct=90.0,
+        duel_online=True,
+        peer_duel_online=True,
+        _reloc_req_id=0,
+        _reloc_handled_id=0,
+        _reloc_started_at=-math.inf,
+        _raw_min_r=math.inf,
+        _raw_intrusion_frames=0,
+        _lidar_peer_at=100.0,
+        _lidar_peer_dist=0.70,
+        error_msg="",
+        last_event="",
+        _ref_last_event="",
+        match_id=0,
+        peer_match_id=0,
+        stall_det=_DummyStall(),
+        scores={"sword_a": 0, "shield_b": 0},
+        clash_count=0,
+        attacker="shield_b",
+        defender="sword_a",
+        streak=0,
+        orbit_dir=1.0,
+        feint_side=1.0,
+        def_dodge_side=0.0,
+        bash_until=-math.inf,
+        last_clash_at=-math.inf,
+        _sync_counter_seq=0,
+        smoothed_vel=STOP,
+        escape_until=-math.inf,
+        _last_arms=None,
+        combo_name="pierce_lunge",
+        combo_idx=0,
+        combo_step_since=0.0,
+        _master_aim_ready=False,
+        dynamic_strike_pose="",
+        _in_pursuit=False,
+        _reset_target_s=0.95,
+        _ref_clash_seq=0,
+        _applied_ref_clash_seq=0,
+        _ref_last_winner="",
+        _ref_last_was_block=False,
+        impact_count=0,
+        last_impact_at=-math.inf,
+        peer_impact_at=-math.inf,
+        countdown_end=0.0,
+    )
+    a_eng._apply_auto_loop_flag = lambda en, n: OnboardDuelEngine._apply_auto_loop_flag(a_eng, en, n)
+    a_eng._udp_send = lambda pkt, broadcast=False: sent_udp.append(pkt)
+    a_eng._compute_local_reloc_modes = lambda req_id: relocs.append(req_id)
+    a_eng._arms_ready = lambda: True
+    a_eng._get_poses = lambda: {"sword_a": (1.0, 1.5, 0.0), "shield_b": (1.5, 1.5, math.pi)}
+    a_eng._begin_master_countdown = lambda now, auto_loop, event_text: OnboardDuelEngine._begin_master_countdown(
+        a_eng, now, auto_loop=auto_loop, event_text=event_text
+    )
+
+    # 1) IDLE 状态下开启自动循环，应设定短启动倒计时并返回提示 message
+    res = OnboardDuelEngine.set_auto_loop(a_eng, True)
+    assert res["auto_loop_enabled"] is True
+    assert "message" in res and "自动循环" in res["message"]
+    assert a_eng._auto_loop_next_at > 0.0
+
+    # 2) 拟合不足时自动触发重定位并给出明确等待提示，不直接卡死
+    a_eng._auto_loop_next_at = 100.0
+    OnboardDuelEngine._tick_master_auto_loop(a_eng, 100.5, local_ok=True, peer_ok=True)
+    assert relocs == [1]
+    assert "自动重定位" in a_eng._auto_loop_wait_reason
+
+    # 3) 重定位完成后即使 AMCL 间距 0.50m、真实激光车距 0.70m（在 0.62~2.25m 内），也能自动进入 COUNTDOWN
+    a_eng.fit_pct = 91.0
+    OnboardDuelEngine._tick_master_auto_loop(a_eng, 101.0, local_ok=True, peer_ok=True)
+    assert a_eng.phase == "COUNTDOWN"
+    assert a_eng._auto_loop_launch is True
+
+    # 4) 在 COUNTDOWN 时点击取消，应同时关闭 auto_loop_enabled，避免 1.5s 后又自动重启
+    c_res = OnboardDuelEngine.trigger_cancel(a_eng)
+    assert c_res["ok"] is True
+    assert a_eng.phase == "IDLE"
+    assert a_eng.auto_loop_enabled is False
+    assert any(p.get("t") == "auto_loop" and p.get("enabled") is False for p in sent_udp)
+
+    # 5) B 车在 FINISHED 态下（mid <= match_id）依然应同步到 A 车的 auto_loop 倒计时与等待原因
+    b_eng = SimpleNamespace(
+        match_id=12345,
+        phase="FINISHED",
+        auto_loop_enabled=False,
+        _peer_auto_loop_rem_s=0.0,
+        _auto_loop_wait_reason="",
+        bridge_fault=False,
+        duel_online=True,
+    )
+    OnboardDuelEngine._apply_master_match(
+        b_eng,
+        {"match_id": 12345, "phase": "FINISHED", "al": True, "al_rem": 18.5, "al_w": "等待清空"},
+        102.0,
+    )
+    assert b_eng.auto_loop_enabled is True
+    assert b_eng._peer_auto_loop_rem_s == 18.5
+    assert b_eng._auto_loop_wait_reason == "等待清空"

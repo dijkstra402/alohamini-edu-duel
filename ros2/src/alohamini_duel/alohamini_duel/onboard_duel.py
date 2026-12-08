@@ -107,7 +107,11 @@ COUNTDOWN_S = 3.0
 RAISING_CEREMONY_S = 3.60
 CELEBRATING_CEREMONY_S = 5.40
 AUTO_LOOP_REST_S = 25.0
+AUTO_LOOP_IDLE_START_S = 1.5
 AUTO_LOOP_MIN_VOLT = 11.0
+AUTO_LOOP_MIN_DIST_M = 0.62
+AUTO_LOOP_MAX_DIST_M = 2.25
+RELOC_FIT_HOLD_S = 2.5
 LIDAR_OPP_STALE_S = 1.2
 # 无网单机 6 层硬安全常量（均在 base_link 坐标系校验）
 SA_LOOKAHEAD_S = 0.25
@@ -1909,7 +1913,9 @@ class OnboardDuelEngine(Node):
     def _publish_initial_pose(self, pose):
         msg = PoseWithCovarianceStamped()
         msg.header.frame_id = "map"
-        msg.header.stamp = self.get_clock().now().to_msg()
+        # 零时间戳令 AMCL 取最新 TF，避免因时间微超前触发 Failed to transform initial pose in time
+        msg.header.stamp.sec = 0
+        msg.header.stamp.nanosec = 0
         msg.pose.pose.position.x = float(pose[0])
         msg.pose.pose.position.y = float(pose[1])
         msg.pose.pose.orientation.z = math.sin(pose[2] / 2.0)
@@ -2246,7 +2252,8 @@ class OnboardDuelEngine(Node):
         my_pose = msg.get(self.robot_id)
         peer_pose_msg = msg.get(self.peer_id)
         if my_pose:
-            self._publish_initial_pose(tuple(my_pose))
+            pose_t = (float(my_pose[0]), float(my_pose[1]), float(my_pose[2]))
+            self._publish_initial_pose(pose_t)
             reloc_fit = None
             with self.lock:
                 sc = self.last_scan
@@ -2254,11 +2261,14 @@ class OnboardDuelEngine(Node):
             if sc is not None and md is not None:
                 bx, by = scan_to_base_points(sc, stride=2)
                 ex_xy = tuple(peer_pose_msg[:2]) if peer_pose_msg else None
-                reloc_fit = round(wall_fit_ratio(md, tuple(my_pose), bx, by, exclude_xy=ex_xy) * 100.0, 1)
+                reloc_fit = round(wall_fit_ratio(md, pose_t, bx, by, exclude_xy=ex_xy) * 100.0, 1)
+            now = time.monotonic()
             with self.lock:
+                self.local_pose = pose_t
                 if reloc_fit is not None:
                     self.fit_pct = reloc_fit
-                self._last_fit_at = -math.inf
+                # 下发新位姿后保留冷却窗口，避免 _on_scan 在 AMCL 收敛前用旧位姿覆写 fit_pct
+                self._last_fit_at = now + RELOC_FIT_HOLD_S
                 self._reloc_msg = f"重定位完成 (互见 A看B={msg.get('hab')}, B看A={msg.get('hba')})"
                 self.last_event = self._reloc_msg
                 if self.phase == "LOCALIZING":
@@ -2387,10 +2397,13 @@ class OnboardDuelEngine(Node):
         }
         for _ in range(5):
             self._udp_send(res)
+        now = time.monotonic()
         with self.lock:
+            self.local_pose = (float(pa[0]), float(pa[1]), float(pa[2]))
             if reloc_fit is not None:
                 self.fit_pct = reloc_fit
-            self._last_fit_at = -math.inf
+            # 下发新位姿后保留冷却窗口，避免 _on_scan 在 AMCL 收敛前用旧位姿覆写 fit_pct
+            self._last_fit_at = now + RELOC_FIT_HOLD_S
             self._reloc_msg = f"双车全图重定位完成 (互见 A看B={hab}, B看A={hba})"
             self.last_event = self._reloc_msg
             if self.phase == "LOCALIZING":
@@ -2536,17 +2549,25 @@ class OnboardDuelEngine(Node):
 
     def trigger_cancel(self, source: str = "") -> dict:
         was_countdown = False
+        disable_al = False
         with self.lock:
             if self.phase in ("READY_WAIT", "LOCALIZING", "COUNTDOWN", "FINISHED", "ESTOP", "ERROR"):
                 was_countdown = self.phase == "COUNTDOWN"
+                disable_al = was_countdown and self.auto_loop_enabled
                 self.local_ready = False
                 self.phase = "IDLE"
                 self.error_msg = ""
                 self.last_event = "已取消准备，回到待机状态"
                 if self.standalone and was_countdown:
                     pass
-                else:
+                elif not disable_al:
                     return {"ok": True, "message": "已取消"}
+        if disable_al:
+            self._apply_auto_loop_flag(False, time.monotonic())
+            for _ in range(3):
+                self._udp_send({"t": "auto_loop", "rid": self.robot_id, "enabled": False})
+            if not (self.standalone and was_countdown):
+                return {"ok": True, "message": "已取消倒计时并关闭自动循环"}
         if self.standalone and was_countdown:
             self._broadcast_sa_stop("cancel", f"{self.robot_id} 取消倒计时")
             return {"ok": True, "message": "已同步取消双车倒计时"}
@@ -2556,8 +2577,11 @@ class OnboardDuelEngine(Node):
         with self.lock:
             self.auto_loop_enabled = bool(enabled)
             if self.auto_loop_enabled:
-                if self.is_master and self.phase == "FINISHED" and self._auto_loop_next_at <= 0.0:
-                    self._auto_loop_next_at = now + AUTO_LOOP_REST_S
+                if self.is_master and self._auto_loop_next_at <= 0.0:
+                    if self.phase == "FINISHED":
+                        self._auto_loop_next_at = now + AUTO_LOOP_REST_S
+                    elif self.phase == "IDLE":
+                        self._auto_loop_next_at = now + AUTO_LOOP_IDLE_START_S
                 self._auto_loop_wait_reason = ""
             else:
                 self._auto_loop_next_at = 0.0
@@ -2571,7 +2595,8 @@ class OnboardDuelEngine(Node):
         self._apply_auto_loop_flag(flag, now)
         for _ in range(3):
             self._udp_send({"t": "auto_loop", "rid": self.robot_id, "enabled": flag})
-        return {"ok": True, "auto_loop_enabled": self.auto_loop_enabled}
+        msg = "已开启展厅自动循环，条件就绪后将自动开战/续局" if self.auto_loop_enabled else "已关闭展厅自动循环"
+        return {"ok": True, "auto_loop_enabled": self.auto_loop_enabled, "message": msg}
 
     def trigger_show_panel(self, *, broadcast_peer: bool = True) -> dict:
         """通过手机/Web 一键唤醒并置顶本机与对端物理触屏控制面板。"""
@@ -2615,6 +2640,8 @@ class OnboardDuelEngine(Node):
             if not self.duel_online:
                 return {"ok": False, "message": "本机底盘里程计/定位未在线"}
             if not self.is_master:
+                if self.phase == "LOCALIZING":
+                    return {"ok": False, "message": "双车正在 360° 自动重定位中，请稍候 2 秒后再点开战"}
                 self.local_ready = True
                 self.phase = "READY_WAIT"
                 self.last_event = "📱 遥控发起双车开战，已通知 A 车同步启动..."
@@ -2626,14 +2653,22 @@ class OnboardDuelEngine(Node):
         with self.lock:
             peer_ok = (now - self.peer_rx_at < PEER_STALE_S) and self.peer_bridge_ok
             peer_online = self.peer_duel_online
+            localizing = self.phase == "LOCALIZING" or self.peer_phase == "LOCALIZING"
             my_fit, peer_fit = float(self.fit_pct), float(self.peer_fit_pct)
             fit_low = (not self.map_free) and (my_fit < 68.0 or peer_fit < 68.0)
+            if localizing:
+                self.last_event = "双车正在 360° 自动重定位中，请稍候 2 秒后再点开战"
+        if localizing:
+            return {"ok": False, "message": "双车正在 360° 自动重定位中，请稍候 2 秒后再点开战"}
         if not peer_ok:
             return {"ok": False, "message": "对端车辆离线或桥接未就绪"}
         if not peer_online:
             return {"ok": False, "message": "对端车辆底盘未在线"}
         if fit_low:
-            return {"ok": False, "message": f"定位拟合度不足(A {my_fit:.0f}% / B {peer_fit:.0f}% < 68%)，请先点击定位"}
+            msg = f"定位拟合度不足(A {my_fit:.0f}% / B {peer_fit:.0f}% < 68%)，请先点击定位"
+            with self.lock:
+                self.last_event = msg
+            return {"ok": False, "message": msg}
         poses = self._get_poses()
         if poses is None:
             return {"ok": False, "message": "未锁定对手位姿，请先确认双车面对面或点击锁定对手"}
@@ -2766,6 +2801,78 @@ class OnboardDuelEngine(Node):
             self._react_mode = "flinch"
             self._react_until = now + 0.26
             self._set_arms("HIT_FLINCH", "SHIELD_FORTRESS", 0.26, force=True)
+
+    def _tick_master_auto_loop(self, now: float, local_ok: bool, peer_ok: bool) -> None:
+        if self._auto_loop_next_at <= 0.0:
+            delay_s = AUTO_LOOP_IDLE_START_S if self.phase == "IDLE" else AUTO_LOOP_REST_S
+            self._auto_loop_next_at = now + delay_s
+        my_v, peer_v = float(self.battery_v), float(self.peer_battery_v)
+        low_v = (1.0 < my_v < AUTO_LOOP_MIN_VOLT) or (1.0 < peer_v < AUTO_LOOP_MIN_VOLT)
+        if low_v:
+            if self._al_volt_low_since < 0:
+                self._al_volt_low_since = now
+        else:
+            self._al_volt_low_since = -math.inf
+        if low_v and (now - self._al_volt_low_since >= 3.0):
+            self._al_volt_low_since = -math.inf
+            self.set_auto_loop(False)
+            self._ref_last_event = (
+                f"🔋 电量偏低（A {my_v:.1f}V / B {peer_v:.1f}V < {AUTO_LOOP_MIN_VOLT:.1f}V），自动循环已停止休眠，请换电！"
+            )
+            self.last_event = self._ref_last_event
+            return
+        if (
+            not self.map_free
+            and not self.standalone
+            and min(float(self.fit_pct), float(self.peer_fit_pct)) < 68.0
+        ):
+            if (now - self._reloc_started_at >= 8.0) and local_ok and peer_ok:
+                self._reloc_req_id = max(self._reloc_req_id, self._reloc_handled_id) + 1
+                self._reloc_started_at = now
+                self._compute_local_reloc_modes(self._reloc_req_id)
+            self._auto_loop_wait_reason = (
+                f"定位拟合不足(A {float(self.fit_pct):.0f}%/B {float(self.peer_fit_pct):.0f}%)，正在自动重定位..."
+            )
+            self._ref_last_event = f"🔁 {self._auto_loop_wait_reason}"
+            self.last_event = self._ref_last_event
+            return
+        if now < self._auto_loop_next_at:
+            return
+        poses = self._get_poses()
+        amcl_dist = math.dist(poses[A][:2], poses[B][:2]) if poses else math.inf
+        with self.lock:
+            bystander = (self._raw_min_r < 0.55) or (self._raw_intrusion_frames > 0)
+            lidar_fresh = (now - self._lidar_peer_at) < 1.2 and self._lidar_peer_dist > 0.0
+            lidar_d = self._lidar_peer_dist
+        eff_dist = lidar_d if lidar_fresh else amcl_dist
+        wait_reason = ""
+        if bystander:
+            wait_reason = "前方有观众靠近，等待清空后自动开局..."
+        elif not (local_ok and peer_ok):
+            wait_reason = "等待双车桥接在线后自动开局..."
+        elif not (self.duel_online and self.peer_duel_online):
+            wait_reason = "等待双车底盘定位在线后自动开局..."
+        elif not self._arms_ready():
+            wait_reason = "等待机械臂就绪后自动开局..."
+        elif poses is None:
+            wait_reason = "等待锁定对手位姿后自动开局..."
+        elif not (AUTO_LOOP_MIN_DIST_M <= eff_dist <= AUTO_LOOP_MAX_DIST_M):
+            wait_reason = (
+                f"当前车距 {eff_dist:.2f}m 超出开局范围({AUTO_LOOP_MIN_DIST_M:.2f}~{AUTO_LOOP_MAX_DIST_M:.2f}m)，请微调站位..."
+            )
+        if wait_reason:
+            self._auto_loop_wait_reason = wait_reason
+            self._ref_last_event = f"🔁 {wait_reason}"
+            self.last_event = self._ref_last_event
+            return
+        event_text = (
+            "🔁 自动循环：条件就绪，3 秒后同步开始第一局！"
+            if self.phase == "IDLE"
+            else "🔁 自动循环：散热完成，3 秒后同步开始下一局！"
+        )
+        self._auto_loop_next_at = 0.0
+        self._auto_loop_wait_reason = ""
+        self._begin_master_countdown(now, auto_loop=True, event_text=event_text)
 
     def _begin_master_countdown(self, now: float, *, auto_loop: bool, event_text: str) -> None:
         self.match_id = max(self.match_id + 1, self.peer_match_id + 1, int(time.time() * 1000))
@@ -2926,8 +3033,12 @@ class OnboardDuelEngine(Node):
                 self.error_msg = ""
             else:
                 return
-        # 绝不用旧局非战斗态（IDLE/FINISHED/ESTOP/READY_WAIT）覆盖 B 车本机正在准备/重定位的状态
+        # 绝不用旧局非战斗态（IDLE/FINISHED/ESTOP/READY_WAIT）覆盖 B 车本机正在准备/重定位的状态，但需同步自动循环状态
         if mid <= self.match_id and m_phase not in active_phases and self.phase not in active_phases:
+            if "al" in m:
+                self.auto_loop_enabled = bool(m.get("al", False))
+                self._peer_auto_loop_rem_s = float(m.get("al_rem", 0.0) or 0.0)
+                self._auto_loop_wait_reason = str(m.get("al_w", "") or "")
             return
         if mid > self.match_id and m_phase == "COUNTDOWN":
             self.match_id = mid
@@ -4199,6 +4310,10 @@ class OnboardDuelEngine(Node):
                     self._ref_last_event = f"完赛！最终比分 A {self.scores[A]} : {self.scores[B]} B（双车已停稳禁用）"
                     self.last_event = self._ref_last_event
 
+            elif self.phase == "IDLE":
+                if self.auto_loop_enabled:
+                    self._tick_master_auto_loop(now, local_ok, peer_ok)
+
             elif self.phase == "FINISHED":
                 if (
                     self.is_master
@@ -4214,51 +4329,7 @@ class OnboardDuelEngine(Node):
                     self._reloc_started_at = now
                     self._compute_local_reloc_modes(self._reloc_req_id)
                 if self.auto_loop_enabled:
-                    if self._auto_loop_next_at <= 0.0:
-                        self._auto_loop_next_at = now + AUTO_LOOP_REST_S
-                    my_v, peer_v = float(self.battery_v), float(self.peer_battery_v)
-                    low_v = (1.0 < my_v < AUTO_LOOP_MIN_VOLT) or (1.0 < peer_v < AUTO_LOOP_MIN_VOLT)
-                    if low_v:
-                        if self._al_volt_low_since < 0:
-                            self._al_volt_low_since = now
-                    else:
-                        self._al_volt_low_since = -math.inf
-                    if low_v and (now - self._al_volt_low_since >= 3.0):
-                        self._al_volt_low_since = -math.inf
-                        self.set_auto_loop(False)
-                        self._ref_last_event = (
-                            f"🔋 电量偏低（A {my_v:.1f}V / B {peer_v:.1f}V < {AUTO_LOOP_MIN_VOLT:.1f}V），自动循环已停止休眠，请换电！"
-                        )
-                        self.last_event = self._ref_last_event
-                    elif now >= self._auto_loop_next_at:
-                        poses = self._get_poses()
-                        dist = math.dist(poses[A][:2], poses[B][:2]) if poses else math.inf
-                        with self.lock:
-                            bystander = (self._raw_min_r < 0.55) or (self._raw_intrusion_frames > 0)
-                        if bystander:
-                            self._auto_loop_wait_reason = "前方有观众靠近，等待清空后自动开下一局..."
-                            self._ref_last_event = f"🔁 {self._auto_loop_wait_reason}"
-                            self.last_event = self._ref_last_event
-                        elif not (
-                            local_ok
-                            and peer_ok
-                            and self.duel_online
-                            and self.peer_duel_online
-                            and self._arms_ready()
-                            and poses is not None
-                            and (0.85 <= dist <= 2.10)
-                        ):
-                            self._auto_loop_wait_reason = "等待双车对正就绪后自动开下一局..."
-                            self._ref_last_event = f"🔁 {self._auto_loop_wait_reason}"
-                            self.last_event = self._ref_last_event
-                        else:
-                            self._auto_loop_next_at = 0.0
-                            self._auto_loop_wait_reason = ""
-                            self._begin_master_countdown(
-                                now,
-                                auto_loop=True,
-                                event_text="🔁 自动循环：散热完成，3 秒后同步开始下一局！",
-                            )
+                    self._tick_master_auto_loop(now, local_ok, peer_ok)
 
             elif self.phase == "ESTOP" and self.auto_loop_enabled:
                 if (now - self.phase_since >= 4.0) and local_ok and peer_ok and self.duel_online and self.peer_duel_online:
@@ -4340,7 +4411,7 @@ class OnboardDuelEngine(Node):
             if self.is_master and (self.match_id > 0 or self.auto_loop_enabled):
                 al_rem = (
                     max(0.0, round(self._auto_loop_next_at - now, 1))
-                    if (self.auto_loop_enabled and self.phase == "FINISHED" and self._auto_loop_next_at > now)
+                    if (self.auto_loop_enabled and self.phase in ("IDLE", "FINISHED") and self._auto_loop_next_at > now)
                     else 0.0
                 )
                 pkt["match"] = {
@@ -4540,10 +4611,10 @@ class OnboardDuelEngine(Node):
                 "auto_loop_enabled": self.auto_loop_enabled,
                 "auto_loop_rem_s": (
                     max(0.0, round(self._auto_loop_next_at - now, 1))
-                    if (self.is_master and self.auto_loop_enabled and self.phase == "FINISHED" and self._auto_loop_next_at > now)
-                    else (self._peer_auto_loop_rem_s if (not self.is_master and self.auto_loop_enabled and self.phase == "FINISHED") else 0.0)
+                    if (self.is_master and self.auto_loop_enabled and self.phase in ("IDLE", "FINISHED") and self._auto_loop_next_at > now)
+                    else (self._peer_auto_loop_rem_s if (not self.is_master and self.auto_loop_enabled and self.phase in ("IDLE", "FINISHED")) else 0.0)
                 ),
-                "auto_loop_wait_reason": self._auto_loop_wait_reason if (self.auto_loop_enabled and self.phase == "FINISHED") else "",
+                "auto_loop_wait_reason": self._auto_loop_wait_reason if (self.auto_loop_enabled and self.phase in ("IDLE", "FINISHED")) else "",
                 "show_panel_seq": self._show_panel_seq,
                 "estop_log": list(getattr(self, "_estop_log", ()))[-8:],
                 "last_event": self.last_event,
