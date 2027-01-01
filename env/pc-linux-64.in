@@ -13,8 +13,8 @@ matplotlib==3.10.8
 nbclient==0.10.2
 nbformat==5.10.4
 num2words==0.5.14
-numpy==2.2.6
-opencv-python-headless==4.13.0.92
+numpy==2.5.5
+opencv-python-headless==4.14.0.94
 packaging==25.0
 pandas==2.3.3
 pillow>=11
@@ -26,7 +26,7 @@ pynput==1.8.2
 pyserial==3.5
 pytest==8.4.2
 pyyaml>=6
-pyzmq==27.1.0
+pyzmq==27.3.0
 qpsolvers[daqp]==4.12.0
 rerun-sdk==0.33.1
 ruff==0.15.20
